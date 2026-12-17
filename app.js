@@ -9,7 +9,7 @@ import { exerciseSvg, hasDrawing } from "./exviz.js";
 const KEY = "fitman.v1";
 /** Fit Woman stored its data under this key on the same address; it is read once and left in place as a backup. */
 const LEGACY = "fitwoman.v1";
-const VERSION = "2.5";
+const VERSION = "2.6";
 const A = window.FitmanAndroid || null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -32,6 +32,11 @@ function normalize(d) {
   n.weekPlans = n.weekPlans || [];
   n.savedPrograms = n.savedPrograms || [];
   n.customExercises = n.customExercises || [];
+  // Library exercises keep their muscles in the schema; refresh them so new groups (2.6: bovenrug, onderrug) count.
+  const fresh = (e) => (L.libGet(e.id) ? { ...e, muscles: { ...L.libGet(e.id).muscles } } : e);
+  const freshProgram = (p) => (p?.days ? { ...p, days: p.days.map((x) => ({ ...x, exercises: x.exercises.map(fresh) })) } : p);
+  if (n.program) n.program = freshProgram(n.program);
+  n.savedPrograms = n.savedPrograms.map((x) => (x.program ? { ...x, program: freshProgram(x.program) } : x));
   n.feedback = n.feedback || [];
   n.weights = n.weights || [];
   n.profile = { ...DEFAULT_PROFILE, ...(n.profile || {}) };
@@ -143,7 +148,7 @@ const fmtN = (n) => L.fmt(Math.round(n * 10) / 10);
 function volumeBars(sets, plan = null) {
   const glute = gluteFocus();
   const has = (m) => (sets[m] || 0) > 0 || (plan && (plan[m] || 0) > 0);
-  const keys = Object.keys(L.MUSCLES).filter((m) => has(m) || (!plan && !["kuiten", "buikspieren", "schouders-voor"].includes(m)));
+  const keys = Object.keys(L.MUSCLES).filter((m) => has(m) || (!plan && !L.OPTIONAL_MUSCLES.includes(m)));
   return keys.map((m) => {
     const v = sets[m] || 0, pl = plan?.[m] || 0;
     const tick = plan && pl > 0 ? `<div class="tick" style="left:${(Math.min(pl, 24) / 24) * 100}%"></div>` : "";
@@ -202,7 +207,8 @@ function renderTraining() {
     ${weighCard()}
     ${readinessCard()}
     ${toggles.length > 1 ? `<div class="seg" role="tablist" aria-label="Kies je training">${toggles.map((t) => `<button class="${t.id === dr.dayId ? "on" : ""}" data-a="day" data-id="${t.id}">${esc(t.label)}</button>`).join("")}</div>` : ""}
-    <p class="small muted">${plan ? "Volgens je weekplanning · " : ""}± ${L.estimatedMinutes(day)} min, inclusief rust en warming-up.</p>`;
+    <p class="small muted">${plan ? "Volgens je weekplanning · " : ""}± ${L.estimatedMinutes(day)} min, inclusief rust en warming-up${L.actualMinutes(data, day.id) ? ` · meestal ${L.actualMinutes(data, day.id)} min echt` : ""}.</p>
+    ${P().rir && L.rirCheckWeek(data) ? `<section class="card nudge"><p class="small"><b>RIR-check deze week.</b> Ga op de laatste set van één isolatie-oefening tot echt falen en tel hoeveel reps je meer haalde dan je dacht. Zat je er 2 of meer naast, stel je RIR dan bij [51].</p></section>` : ""}`;
 
   if (!day.exercises.length) h += `<div class="empty">${esc(day.name)} heeft nog geen oefeningen. Voeg ze toe in Schema.</div>`;
 
@@ -285,6 +291,8 @@ function markDone(slotId, i, idx) {
   const best = L.bestScore(data, e, L.today());
   const pr = best > 0 && L.setScore(e, { kg, reps, rir: s.rir }) > best;
   editSet(slotId, i, (x) => ({ ...x, done: true, reps: String(reps), kg: L.fmt(kg), pr }));
+  // The clock starts at the first finished set, so warming up and changing are not counted twice.
+  if (!data.draft.startedAt) { data.draft.startedAt = Date.now() - 60000; save(); }
   if (pr) toast("Persoonlijk record!");
   buzz(40);
   const items = data.draft.items;
@@ -310,7 +318,8 @@ function finishTraining() {
     const sets = (dr.items[slot.id] || []).filter((s) => s.done).map((s) => ({ kg: L.toKg(s.kg), reps: parseInt(s.reps, 10) || 0, rir: s.rir, drop: s.drop }));
     return sets.length ? { exId: dr.swaps[slot.id] || slot.id, sets } : null;
   }).filter(Boolean);
-  const session = { id: "s" + Date.now(), date: dr.date, dayId: day.id, week: L.weekOf(data, dr.date), items, createdAt: new Date().toISOString() };
+  const minutes = dr.startedAt ? Math.round((Date.now() - dr.startedAt) / 60000) : null;
+  const session = { id: "s" + Date.now(), date: dr.date, dayId: day.id, week: L.weekOf(data, dr.date), items, createdAt: new Date().toISOString(), ...(minutes > 0 && minutes < 300 ? { minutes } : {}) };
   const prev = data.sessions.filter((s) => s.dayId === day.id && s.date < dr.date).sort((a, b) => b.date.localeCompare(a.date))[0];
   const records = items.map((it) => {
     const e = L.exercise(data, it.exId);
@@ -335,7 +344,7 @@ function finishTraining() {
     <p>${esc(day.name)} staat erin. Training ${n} van ${L.cycleSessions(data)} deze cyclus.</p>
     ${records.length ? `<p><span class="pill record">Records</span> ${records.map(esc).join(", ")}</p>` : ""}
     ${repRecords.length ? `<p><span class="pill record">Meeste reps ooit</span> ${repRecords.map(esc).join(", ")}</p>` : ""}
-    <p class="small muted">Volume ${Math.round(vol).toLocaleString("nl-NL")} kg${delta != null ? ` · ${delta >= 0 ? "+" : ""}${delta}% t.o.v. vorige keer` : ""}</p>
+    <p class="small muted">Volume ${Math.round(vol).toLocaleString("nl-NL")} kg${delta != null ? ` · ${delta >= 0 ? "+" : ""}${delta}% t.o.v. vorige keer` : ""}${session.minutes ? ` · ${session.minutes} min (gepland ± ${L.estimatedMinutes(day)})` : ""}</p>
     ${P().feedback ? `<h3>Hoe ging het?</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((r) => `<button data-a="rate" data-n="${r}" class="${ui.rating === r ? "on" : ""}">${r}</button>`).join("")}</div>
     <textarea class="text" id="rateText" placeholder="Optioneel: wat viel op? (zwaar, pijntje, machine bezet …)"></textarea>
@@ -390,7 +399,7 @@ function renderCurrentSchema() {
   let h = `<section class="card row"><div class="grow"><span class="label muted">Huidig schema</span><h3>${esc(p.name)}</h3><p class="small muted">${p.days.length} ${p.days.length === 1 ? "dag" : "dagen"} · ${L.weeklyTarget(data)}× per week</p></div><button class="btn outline sm" data-a="msShare" data-id="">Delen</button></section>
     <p class="small muted">Pas het aantal sets aan met − en +. Tik op een oefening voor reps, rust en stapgrootte. Alles wordt meteen bewaard.</p>
     <div class="chips">${p.days.map((d) => `<button class="chip ${d.id === day.id ? "on" : ""}" data-a="sDay" data-id="${d.id}">${esc(d.name)}</button>`).join("")}${p.days.length < 7 ? `<button class="chip add" data-a="addDay">+ Dag</button>` : ""}</div>
-    <section class="card"><div class="row"><div class="grow"><h2 style="margin:0">${esc(day.name)}</h2><p class="small muted">${day.exercises.length} oefeningen · ${day.exercises.reduce((a, e) => a + e.sets, 0)} sets · ± ${L.estimatedMinutes(day)} min</p></div>
+    <section class="card"><div class="row"><div class="grow"><h2 style="margin:0">${esc(day.name)}</h2><p class="small muted">${day.exercises.length} oefeningen · ${day.exercises.reduce((a, e) => a + e.sets, 0)} sets · ± ${L.estimatedMinutes(day)} min${L.actualMinutes(data, day.id) ? ` · echt ${L.actualMinutes(data, day.id)} min` : ""}</p></div>
       <button class="iconbtn" data-a="moveDay" data-by="-1" aria-label="Dag naar voren">${svg("up")}</button><button class="iconbtn" data-a="moveDay" data-by="1" aria-label="Dag naar achteren">${svg("down")}</button></div>
       <div class="row"><button class="link" data-a="renameDay">Naam wijzigen</button><button class="link" data-a="copyDay">Kopiëren</button>${p.days.length > 1 ? `<button class="link warn" data-a="delDay">Verwijderen</button>` : ""}</div></section>`;
   // Custom exercises saved under the wrong muscle (before 2.4 the list defaulted to Bilspieren): offer a one-tap fix.
@@ -976,6 +985,7 @@ function renderSettings() {
   const legacy = A && legacyText();
   h += `<span class="label muted grp">Je gegevens</span><section class="card">
     <div class="row"><button class="btn outline grow" data-a="export">Back-up maken</button><button class="btn outline grow" data-a="import">Terugzetten</button></div>
+    <button class="btn outline block" data-a="exportCsv">Alle sets als CSV (Excel)</button>
     ${legacy ? `<button class="link" data-a="legacyImport" style="align-self:flex-start">Gegevens uit de oude Fitman-app overzetten</button>` : ""}
     <p class="small muted">Je gegevens staan alleen op deze telefoon. Maak af en toe een back-up, bijvoorbeeld naar je cloud of WhatsApp. Terugzetten kan ook met een back-up uit de oude Fitman-, Fitman Max- of Fit Woman-app.</p></section>`;
 
@@ -1093,6 +1103,19 @@ async function shareText(title, text) {
 }
 
 // ---------- backup ----------
+/** Every set as a spreadsheet, for your own analysis. Same share route as the backup. */
+async function exportCsv() {
+  const csv = L.setsCsv(data);
+  const name = `fitman-sets-${L.today()}.csv`;
+  if (A?.saveFile) { A.saveFile(name, csv); return; }
+  const file = new File([csv], name, { type: "text/csv" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
 async function exportBackup() {
   const json = JSON.stringify({ ...data, draft: null });
   const name = `fitman-backup-${L.today()}.json`;
@@ -1411,6 +1434,7 @@ const actions = {
   newCycle: () => confirmSheet("Nieuwe cyclus starten?", "Je cyclus van 12 weken begint opnieuw vanaf maandag deze week. Je schema, trainingen en records blijven bewaard.", "Start",
     () => editProgram((p) => ({ ...p, startDate: L.mondayOf(L.today()) }))),
   export: () => exportBackup(),
+  exportCsv: () => exportCsv(),
   import: () => importBackup(),
   topic: (t) => { ui.topic = ui.topic === +t.dataset.i ? null : +t.dataset.i; render(); },
   planStart: (t) => { ui.plan = { monday: t.dataset.m, dates: [], result: null }; render(); },

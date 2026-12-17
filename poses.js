@@ -312,5 +312,39 @@ export const POSES = {
     a: { t: 270, th: 140, sh: 16, ua: 150, fa: 300, hd: 270, at: ["hip", 62, 90] },
     b: { t: 238, th: 140, sh: 16, ua: 120, fa: 270, hd: 230, at: ["hip", 62, 90] },
   },
+
+  // Added in 2.6
+  "chin-up": null, // filled below: same movement as the pull-up
+  "close-grip-pulldown": null,
+  "t-bar-row": null,
+  "front-squat": {
+    load: [{ k: "bb", at: "sho" }],
+    a: { ...standing, ua: 95, fa: 225 },
+    b: { ...standing, t: 165, th: 88, sh: -30, ua: 100, fa: 230 },
+  },
+  "pendulum-squat": null,
+  "hip-adduction": null,
+  "machine-lateral-raise": null,
+  "cable-curl": curl(cable(64, 94)),
+  "close-grip-bench": lyingPress(BB, { a: { ua: 30, fa: 176 }, b: { ua: 178, fa: 180 } }),
+  "back-extension": null,
+  "farmer-walk": {
+    load: DB,
+    a: { ...standing, at: ["ank", 58, 92], th: 14, sh: -4, th2: -14, sh2: -6, ua: 0, fa: 0 },
+    b: { ...standing, at: ["ank", 58, 92], th: -14, sh: -6, th2: 14, sh2: -4, ua: 0, fa: 0 },
+  },
+  "cable-woodchop": {
+    load: cable(100, 4),
+    a: { t: 180, th: 14, sh: -6, th2: -14, sh2: 0, ua: 150, fa: 152, at: ["ank", 50, 92] },
+    b: { t: 172, th: 14, sh: -6, th2: -14, sh2: 0, ua: 30, fa: 28, at: ["ank", 50, 92] },
+  },
 };
 delete POSES["walking-lunge-db"];
+POSES["chin-up"] = POSES["pull-ups"];
+POSES["close-grip-pulldown"] = POSES["lat-pulldown"];
+POSES["t-bar-row"] = { ...POSES["barbell-row"], a: { ...POSES["barbell-row"].a, t: 118 }, b: { ...POSES["barbell-row"].b, t: 118, ua: -70 } };
+POSES["pendulum-squat"] = POSES["hack-squat"];
+POSES["back-extension"] = POSES["back-extension-45"];
+POSES["machine-lateral-raise"] = POSES["butterfly-raise"];
+// Adduction: the abduction machine in reverse, knees from wide to together.
+POSES["hip-adduction"] = { ...POSES["hip-abduction"], a: POSES["hip-abduction"].b, b: POSES["hip-abduction"].a };

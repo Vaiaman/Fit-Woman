@@ -13,6 +13,8 @@ export const MUSCLES = {
   quadriceps: "Quadriceps",
   kuiten: "Kuiten",
   rug: "Rug",
+  bovenrug: "Bovenrug",
+  onderrug: "Onderrug",
   borst: "Borst",
   "schouders-voor": "Schouder voor",
   "schouders-zij": "Schouder zij",
@@ -20,7 +22,13 @@ export const MUSCLES = {
   biceps: "Biceps",
   triceps: "Triceps",
   buikspieren: "Buikspieren",
+  adductoren: "Adductoren",
+  onderarmen: "Onderarmen",
 };
+/** The muscles a schema is built around; the others (bovenrug, onderrug, adductoren, onderarmen, calves, abs) come along or are optional. */
+export const CORE_MUSCLES = ["bilspieren", "hamstrings", "quadriceps", "rug", "borst", "schouders-zij", "schouders-achter", "biceps", "triceps"];
+/** Shown in the weekly bars only when the schema trains them. */
+export const OPTIONAL_MUSCLES = ["kuiten", "buikspieren", "schouders-voor", "bovenrug", "onderrug", "adductoren", "onderarmen"];
 
 const LIB = Object.fromEntries(LIBRARY.map((e) => [e.id, e]));
 // ---------- scoring a custom exercise ----------
@@ -30,28 +38,30 @@ const LIB = Object.fromEntries(LIBRARY.map((e) => [e.id, e]));
  * Checked top to bottom, so the more specific names come first.
  */
 const PRESS = { borst: 1, "schouders-voor": 0.5, triceps: 0.5 };
-const ROW = { rug: 1, "schouders-achter": 0.5, biceps: 0.5 };
+const ROW = { rug: 1, bovenrug: 0.5, "schouders-achter": 0.5, biceps: 0.5 };
 const MUSCLE_RULES = [
   [/rear|reverse (pec|fly)|face ?pull|achterkant schouder|achterste/, { "schouders-achter": 1, rug: 0.5 }],
   [/lateral|zijwaarts|side raise|lean.?away|y.?raise|upright/, { "schouders-zij": 1 }],
   [/front raise|voorwaarts heffen/, { "schouders-voor": 1 }],
   [/leg ext|beenstrek|sissy/, { quadriceps: 1 }],
-  [/wrist|pols|forearm|onderarm|adduct/, null],
+  [/adduct|copenhagen/, { adductoren: 1 }],
+  [/wrist|pols|forearm|onderarm|farmer|grip ?(trainer|strength)|handknijper/, { onderarmen: 1 }],
+  [/shrug|trap(ezius|s)?\b(?!.*bar)/, { bovenrug: 1 }],
   [/(leg|hamstring|been).*curl|curl.*(leg|hamstring|been)|nordic|glute.?ham/, { hamstrings: 1 }],
   [/calf|kuit/, { kuiten: 1 }],
   [/crunch|sit.?up|leg raise|knee raise|been heffen|plank|rollout|ab wheel|woodchop|pallof|buik|\babs?\b|dead ?bug|hollow/, { buikspieren: 1 }],
-  [/triceps|tricep|push.?down|pressdown|skull|french|jm press|close.?grip|smalle (grip|greep)/, { triceps: 1 }],
+  [/triceps|tricep|push.?down|pressdown|skull|french|jm press|close.?grip (bench|press)|smalle (grip|greep).*(bench|bank|press)/, { triceps: 1 }],
   [/curl|biceps|bicep/, { biceps: 1 }],
   [/shoulder press|schouder.?press|overhead press|military|\bohp\b|arnold|landmine press|push press/, { "schouders-voor": 1, triceps: 0.5 }],
   [/fly|flye|pec ?deck|crossover|cross.?over|vlinder/, { borst: 1 }],
-  [/shrug/, { rug: 1 }],
   [/row|roei/, ROW],
   [/bench|chest|borst|press.*(incline|decline|schuin)|(incline|decline|schuin).*press|push.?up|opdruk|\bdips?\b|svend/, PRESS],
   [/pull.?up|chin.?up|optrek|pulldown|pull.?down|lat ?(pull|row)|pullover|\blats?\b/, { rug: 1, biceps: 0.5 }],
   [/romanian|\brdl\b|stiff|good ?morning|single.?leg deadlift|hinge/, { hamstrings: 1, bilspieren: 0.5 }],
   [/deadlift|trap ?bar|rack pull|sumo/, { bilspieren: 1, hamstrings: 0.5, rug: 0.5 }],
   [/hip thrust|thrust|bridge|brug/, { bilspieren: 1, hamstrings: 0.5 }],
-  [/back ext|hyperext|rugstrek/, { bilspieren: 1, hamstrings: 0.5 }],
+  [/(back ext|hyperext|rugstrek).*(bil|glute|45)|45°/, { bilspieren: 1, hamstrings: 0.5 }],
+  [/back ext|hyperext|rugstrek/, { onderrug: 1, bilspieren: 0.5, hamstrings: 0.5 }],
   [/abduct|kickback|glute|bil/, { bilspieren: 1 }],
   [/lunge|uitval|step.?up|opstap/, { bilspieren: 1, quadriceps: 0.5 }],
   [/split squat|squat|hack|leg press|beenpers|pendulum|belt|kniebuig|\bv.?squat/, { quadriceps: 1, bilspieren: 0.5 }],
@@ -512,6 +522,34 @@ function nextProgramDay(d) {
   return d.program.days[(i + 1) % d.program.days.length].id;
 }
 
+/** Real minutes of the last few trainings of this day (2.6+ records start and end), or null. */
+export function actualMinutes(d, dayId, n = 4) {
+  const list = d.sessions.filter((s) => s.dayId === dayId && s.minutes > 0).sort((a, b) => b.date.localeCompare(a.date)).slice(0, n);
+  return list.length ? Math.round(list.reduce((a, s) => a + s.minutes, 0) / list.length) : null;
+}
+
+/** Every logged set as CSV (semicolon-separated, decimal comma: opens straight in Dutch Excel). */
+export function setsCsv(d) {
+  const q = (v) => (/[";\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
+  const rows = [["datum", "training", "oefening", "set", "kg", "reps", "rir", "dropset", "e1rm", "spieren", "minuten"]];
+  for (const s of [...d.sessions].sort((a, b) => a.date.localeCompare(b.date))) {
+    const dayName = findDay(d, s.dayId)?.name || "";
+    for (const it of s.items) {
+      const e = exercise(d, it.exId);
+      it.sets.forEach((st, i) => rows.push([s.date, dayName, e?.name || it.exId, i + 1, fmt(st.kg), st.reps, st.rir ?? "", st.drop ? "ja" : "",
+        e && !e.bodyweight && !st.drop ? fmt(round1(setScore(e, st))) : "", musclesText(e?.muscles), s.minutes ?? ""]));
+    }
+  }
+  return "\ufeff" + rows.map((r) => r.map(q).join(";")).join("\r\n");
+}
+
+/**
+ * RIR check, once every 4 weeks of the cycle: on the last set of an isolation lift, go to failure and
+ * compare with what you would have guessed. People misjudge RIR by about a rep, less when close to
+ * failure (Halperin et al. 2022 [51]); a check now and then keeps the RIR advice honest.
+ */
+export const rirCheckWeek = (d) => currentWeek(d) % 4 === 0 && currentWeek(d) <= 12;
+
 export function estimatedMinutes(day) {
   const secs = day.exercises.reduce((a, e) => a + (e.sets + e.dropSets) * 40 + e.sets * (e.supersetWithNext ? 0 : e.rest), 0);
   return 10 + Math.round(secs / 60);
@@ -547,7 +585,7 @@ export function doneMuscleSets(d, from, to) {
 export function inBand(d, monday, lo = 10, hi = 20) {
   const plan = muscleSets(d.program, currentWeek(d));
   const done = doneMuscleSets(d, monday, addDays(monday, 7));
-  const keys = Object.keys(plan).filter((m) => plan[m] >= 1 && m !== "schouders-voor");
+  const keys = Object.keys(plan).filter((m) => plan[m] >= 1 && CORE_MUSCLES.includes(m));
   return { hit: keys.filter((m) => (done[m] || 0) >= lo && (done[m] || 0) <= hi).length, of: keys.length };
 }
 
