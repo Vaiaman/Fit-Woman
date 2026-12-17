@@ -9,7 +9,7 @@ import { exerciseSvg, hasDrawing } from "./exviz.js";
 const KEY = "fitman.v1";
 /** Fit Woman stored its data under this key on the same address; it is read once and left in place as a backup. */
 const LEGACY = "fitwoman.v1";
-const VERSION = "2.3";
+const VERSION = "2.4";
 const A = window.FitmanAndroid || null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -139,12 +139,15 @@ function lineChart(points, color) {
 }
 const fmtN = (n) => L.fmt(Math.round(n * 10) / 10);
 
-function volumeBars(sets) {
+/** Bars per muscle on a 0–24 scale with the 10–20 band; with a plan, a tick marks the planned sets and the label reads done/plan. */
+function volumeBars(sets, plan = null) {
   const glute = gluteFocus();
-  const keys = Object.keys(L.MUSCLES).filter((m) => (sets[m] || 0) > 0 || !["kuiten", "buikspieren", "schouders-voor"].includes(m));
+  const has = (m) => (sets[m] || 0) > 0 || (plan && (plan[m] || 0) > 0);
+  const keys = Object.keys(L.MUSCLES).filter((m) => has(m) || (!plan && !["kuiten", "buikspieren", "schouders-voor"].includes(m)));
   return keys.map((m) => {
-    const v = sets[m] || 0;
-    return `<div class="vol ${glute && m === "bilspieren" ? "glute" : ""}"><span>${L.MUSCLES[m]}</span><div class="track"><div class="band"></div><div class="fill" style="width:${(Math.min(v, 24) / 24) * 100}%"></div></div><b class="end">${L.fmt(v)}</b></div>`;
+    const v = sets[m] || 0, pl = plan?.[m] || 0;
+    const tick = plan && pl > 0 ? `<div class="tick" style="left:${(Math.min(pl, 24) / 24) * 100}%"></div>` : "";
+    return `<div class="vol ${glute && m === "bilspieren" ? "glute" : ""}"><span>${L.MUSCLES[m]}</span><div class="track"><div class="band"></div><div class="fill" style="width:${(Math.min(v, 24) / 24) * 100}%"></div>${tick}</div><b class="end">${L.fmt(v)}${plan ? `<small class="muted">/${L.fmt(pl)}</small>` : ""}</b></div>`;
   }).join("");
 }
 
@@ -369,6 +372,12 @@ function renderCurrentSchema() {
     <section class="card"><div class="row"><div class="grow"><h2 style="margin:0">${esc(day.name)}</h2><p class="small muted">${day.exercises.length} oefeningen · ${day.exercises.reduce((a, e) => a + e.sets, 0)} sets · ± ${L.estimatedMinutes(day)} min</p></div>
       <button class="iconbtn" data-a="moveDay" data-by="-1" aria-label="Dag naar voren">${svg("up")}</button><button class="iconbtn" data-a="moveDay" data-by="1" aria-label="Dag naar achteren">${svg("down")}</button></div>
       <div class="row"><button class="link" data-a="renameDay">Naam wijzigen</button><button class="link" data-a="copyDay">Kopiëren</button>${p.days.length > 1 ? `<button class="link warn" data-a="delDay">Verwijderen</button>` : ""}</div></section>`;
+  // Custom exercises saved under the wrong muscle (before 2.4 the list defaulted to Bilspieren): offer a one-tap fix.
+  for (const e of p.days.flatMap((x) => x.exercises)) {
+    const g = L.doubtfulCustom(e);
+    if (g) h += `<section class="card nudge"><p class="small"><b>${esc(e.name)}</b> telt nu mee voor ${esc(L.MUSCLES[L.primaryMuscle(e)] || "–")}, maar lijkt een oefening voor ${esc(L.MUSCLES[L.primaryMuscle({ muscles: g })])}. Daardoor klopt je aantal sets per spier niet.</p>
+      <div class="row"><button class="btn primary sm" data-a="fixMus" data-id="${e.id}">Zet op ${esc(L.MUSCLES[L.primaryMuscle({ muscles: g })])}</button><button class="link" data-a="sEx" data-id="${e.id}">Zelf kiezen</button></div></section>`;
+  }
   if (!day.exercises.length) h += `<div class="empty">Nog geen oefeningen op ${esc(day.name)}. Voeg hieronder je eerste oefening toe.</div>`;
   day.exercises.forEach((e, i) => {
     const open = ui.schemaEx === e.id;
@@ -387,6 +396,7 @@ function renderCurrentSchema() {
         + (P().rir ? field("Doel-RIR", e.rir ?? "–", "exRir", x) : "")
         + (tech || e.dropSets ? field("Dropsets", e.dropSets, "exDrops", x) : "")
         + ((tech || e.supersetWithNext) && i < day.exercises.length - 1 ? toggle(`Superset met ${esc(day.exercises[i + 1].name)}`, e.supersetWithNext, "exSuper", x) : "")
+        + (L.libGet(e.id) ? "" : `<div class="scorebox"><span class="label muted">Telt als</span><b>${esc(L.musclesText(e.muscles))}</b><button class="link" data-a="exEditM" ${x}>${ui.musEdit === e.id ? "Klaar" : "Spieren aanpassen"}</button></div>${ui.musEdit === e.id ? muscleChips(e.muscles || {}, "exMus", x) : ""}`)
         + `<input class="text" data-in="cue" ${x} value="${esc(e.cue)}" placeholder="Notitie, bijvoorbeeld stoelstand 4" maxlength="60">
         <div class="row"><button class="iconbtn" data-a="exMove" data-by="-1" ${x} aria-label="Omhoog">${svg("up")}</button><button class="iconbtn" data-a="exMove" data-by="1" ${x} aria-label="Omlaag">${svg("down")}</button>
         <span class="grow"></span>${L.libGet(e.id) ? `<button class="link" data-a="info" ${x}>Uitleg</button>` : ""}<button class="link" data-a="exReplace" ${x}>Vervangen</button><button class="link warn" data-a="exRemove" ${x}>Weg</button></div>`;
@@ -436,7 +446,7 @@ const clampEx = {
 };
 
 function pickerSheet(replaceId) {
-  ui.pick = { replaceId, q: "", muscle: replaceId ? L.primaryMuscle(L.exercise(data, replaceId)) : "" };
+  ui.pick = { replaceId, q: "", muscle: replaceId ? L.primaryMuscle(L.exercise(data, replaceId)) : "", newName: "", custom: null, editM: false };
   openSheet(() => {
     const day = data.program.days.find((x) => x.id === ui.schemaDay);
     const inDay = new Set(day.exercises.map((e) => e.id));
@@ -449,11 +459,47 @@ function pickerSheet(replaceId) {
       <div class="chips"><button class="chip ${!ui.pick.muscle ? "on" : ""}" data-a="pickM" data-m="">Alles</button>${Object.entries(L.MUSCLES).map(([k, v]) => `<button class="chip ${ui.pick.muscle === k ? "on" : ""}" data-a="pickM" data-m="${k}">${v}</button>`).join("")}</div>
       <div>${list.map((e) => `<div class="list-row"><button class="grow pickrow" data-a="pickEx" data-id="${e.id}"><span class="grow">${esc(e.name)}</span><span class="small muted">${L.MUSCLES[L.primaryMuscle(e)] || ""}</span></button>${infoBtn(e, "pick")}</div>`).join("") || '<div class="empty">Niets gevonden. Maak hieronder je eigen oefening.</div>'}</div>
       <h3>Eigen oefening</h3>
-      <input class="text" id="newName" placeholder="Naam, bijvoorbeeld Glute ham raise" maxlength="40">
-      <select class="text" id="newMuscle">${Object.entries(L.MUSCLES).map(([k, v]) => `<option value="${k}">${v}</option>`).join("")}</select>
+      <input class="text" data-in="newName" value="${esc(ui.pick.newName)}" placeholder="Naam, bijvoorbeeld Decline cable fly" maxlength="40" autocomplete="off">
+      ${newExerciseScore()}
       <div class="actions"><button class="link muted" data-a="close">Annuleren</button><button class="btn primary" data-a="createEx">Maak en voeg toe</button></div>`;
   });
 }
+
+/**
+ * How a new custom exercise will count toward weekly sets, and where that guess comes from. A wrong
+ * default silently skews the volume per muscle, so the app scores the exercise itself and shows it
+ * before saving (visibility of system status, Nielsen 1994); the user can still correct it.
+ */
+function newMuscles() {
+  const p = ui.pick;
+  if (p.custom) return { muscles: p.custom, from: "jij" };
+  const g = L.guessMuscles(p.newName);
+  if (g) return { muscles: g, from: "naam" };
+  const r = p.replaceId && L.exercise(data, p.replaceId);
+  if (r?.muscles) return { muscles: { ...r.muscles }, from: "vervangt" };
+  if (p.muscle) return { muscles: { [p.muscle]: 1 }, from: "filter" };
+  return { muscles: null, from: "" };
+}
+function newExerciseScore() {
+  const p = ui.pick;
+  if (!p.newName.trim() && !p.custom) return `<p class="tiny muted">Typ een naam: de app bepaalt dan zelf voor welke spieren hij telt.</p>`;
+  const { muscles, from } = newMuscles();
+  const why = { jij: "zoals jij het instelde", naam: "op basis van de naam", vervangt: "zoals de oefening die je vervangt", filter: "op basis van je gekozen spiergroep" }[from];
+  let h = muscles
+    ? `<div class="scorebox"><span class="label muted">Telt als</span><b>${esc(L.musclesText(muscles))}</b><span class="tiny muted">${why}. Elke set telt 1 voor de hoofdspier en ½ voor de spieren met ½.</span>`
+    : `<div class="scorebox warn"><b>Voor welke spier is deze oefening?</b><span class="tiny muted">Tik hieronder de hoofdspier aan, dan klopt je aantal sets per week.</span>`;
+  h += `${p.editM || !muscles ? "" : `<button class="link" data-a="pickEditM">Aanpassen</button>`}</div>`;
+  if (p.editM || !muscles) h += muscleChips(muscles || {}, "pickMus", "");
+  return h;
+}
+/** Tap cycles a muscle: off → helpt mee (0,5) → hoofdspier (1) → off. */
+function muscleChips(muscles, action, extra) {
+  return `<div class="chips wrap mchips">${Object.entries(L.MUSCLES).map(([k, v]) => {
+    const w = muscles[k] || 0;
+    return `<button class="chip ${w >= 1 ? "on" : w > 0 ? "half" : ""}" data-a="${action}" data-m="${k}" ${extra} aria-label="${v}: ${w >= 1 ? "hoofdspier" : w > 0 ? "helpt mee" : "uit"}">${v}${w > 0 && w < 1 ? " ½" : ""}</button>`;
+  }).join("")}</div><p class="tiny muted">Tik: helpt mee (½) → hoofdspier → uit.</p>`;
+}
+const nextMuscles = (cur, m) => (Object.values(cur || {}).some((w) => w >= 1) ? L.cycleMuscle(cur, m) : { ...(cur || {}), [m]: 1 });
 
 // ---------- exercise info: drawing, three steps, the common mistake and the evidence ----------
 /** The i-button: only for library exercises, which have a drawing and an explanation. */
@@ -530,7 +576,8 @@ function renderGenerator() {
   const tech = [a.supersets && "superset", a.dropsets && "dropset"].filter(Boolean);
   switch (id) {
     case "goal": h += q("Wat is je hoofddoel?", "Bepaalt je herhalingen en rust.", opt(G.GOALS, a.goal, "gGoal")); break;
-    case "focus": h += q("Welke spiergroepen wil je extra laten groeien?", "Kies er maximaal 2, of geen voor een evenwichtig schema.", opt({ "": "Geen voorkeur", ...G.FOCUS }, a.focus.length ? a.focus : [""], "gFocus", true)); break;
+    case "focus": h += q("Welke spiergroepen wil je extra laten groeien?", "Kies er maximaal 2, of geen voor een evenwichtig schema.", opt({ "": "Geen voorkeur", ...G.FOCUS }, a.focus.length ? a.focus : [""], "gFocus", true))
+      + `<p class="small muted" style="margin-top:12px">Ook apart trainen? Kost ± 5 min per training.</p>` + opt(G.EXTRAS, a.extras || [], "gExtra", true); break;
     case "days": h += q("Hoeveel dagen per week wil je trainen?", "Lukt het een week niet, dan schuif je met Plan je week in Coach.", field("Dagen per week", a.days, "gDays")); break;
     case "minutes": h += q("Hoe lang mag een training maximaal duren?", "Inclusief warming-up en rust.", opt(Object.fromEntries(G.MINUTES.map((m) => [m, m + " min"])), String(a.minutes), "gMin")); break;
     case "level": h += q("Hoe lang train je al serieus met gewichten?", "Bepaalt hoeveel sets je per week krijgt.", opt(G.LEVELS, a.level, "gLevel")); break;
@@ -604,6 +651,7 @@ function nameSheet(title, current, onSave) {
 const genActions = {
   sView: (t) => { ui.schemaView = t.dataset.id; if (t.dataset.id === "nieuw" && ui.gen && STEPS[ui.gen.step] === "result") ui.gen = null; render(); },
   gGoal: (t) => { genState().a.goal = t.dataset.k; render(); },
+  gExtra: (t) => { const a = genState().a, k = t.dataset.k, x = a.extras || []; a.extras = x.includes(k) ? x.filter((y) => y !== k) : [...x, k]; render(); },
   gFocus: (t) => {
     const a = genState().a, k = t.dataset.k;
     a.focus = !k ? [] : a.focus.includes(k) ? a.focus.filter((x) => x !== k) : a.focus.length >= 2 ? [...a.focus.slice(1), k] : [...a.focus, k];
@@ -688,8 +736,26 @@ function renderTrainingProgress() {
       <select class="text" data-in="progEx">${tracked.map((e) => `<option value="${e.id}" ${e.id === ex.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
       ${series.length ? lineChart(series.map((p) => ({ v: p.value, record: p.record })), "var(--accent)") : '<div class="empty">Nog niet gelogd deze cyclus.</div>'}
       ${series.length ? `<p class="small muted">Laatst: ${L.fmt(series.at(-1).top.kg)} kg × ${series.at(-1).top.reps}. Gouden punten zijn records. ${ex.bodyweight ? "Lijn = totaal reps." : "Lijn = geschat 1RM (Epley)."}</p>` : ""}</section>`;
-  h += `<section class="card"><h3>Sets per spiergroep per week</h3>${volumeBars(L.muscleSets(data.program, Math.min(12, L.currentWeek(data))))}</section>`;
+  h += doneVolumeCard();
   return h;
+}
+
+/**
+ * Done hard sets per muscle against the plan. The plan shows what should happen, this shows what did:
+ * recorded progress toward a goal helps people reach it (Harkin et al. 2016), and a bar filling toward
+ * the band pulls effort as the end comes near (goal gradient, Kivetz, Urminsky & Zheng 2006).
+ */
+function doneVolumeCard() {
+  const thisMon = L.mondayOf(L.today());
+  const mon = ui.volWeek === "vorige" ? L.addDays(thisMon, -7) : thisMon;
+  const done = L.doneMuscleSets(data, mon, L.addDays(mon, 7));
+  const plan = L.muscleSets(data.program, Math.min(12, L.currentWeek(data)));
+  const last = L.inBand(data, L.addDays(thisMon, -7));
+  const seg = `<div class="seg small" role="tablist" aria-label="Week">${[["deze", "Deze week"], ["vorige", "Vorige week"]].map(([id, label]) => `<button class="${(ui.volWeek || "deze") === id ? "on" : ""}" data-a="volWeek" data-id="${id}" role="tab" aria-selected="${(ui.volWeek || "deze") === id}">${label}</button>`).join("")}</div>`;
+  return `<section class="card"><h3>Harde sets per spier</h3>${seg}
+    <p class="small muted">Wat je echt gedaan hebt. Sets met 4 of meer reps over tellen niet mee [7]; meehelpende spieren tellen half. Het streepje is je schema, het vlak is 10–20 sets [4, 5].</p>
+    ${volumeBars(done, plan)}
+    ${last.of && data.sessions.some((s) => s.date >= L.addDays(thisMon, -7) && s.date < thisMon) ? `<p class="small"><b>${last.hit} van ${last.of}</b> spiergroepen zaten vorige week tussen 10 en 20 harde sets.</p>` : ""}</section>`;
 }
 
 // ---------- Body ----------
@@ -1029,10 +1095,11 @@ function closeSheet() { ui.sheet = null; ui.rating = null; renderSheet(); render
 function renderSheet() {
   const el = $("#sheet");
   if (!ui.sheet) { el.hidden = true; el.innerHTML = ""; return; }
-  const keep = document.activeElement?.dataset?.in === "pickQ";
+  const keep = ["pickQ", "newName"].find((k) => document.activeElement?.dataset?.in === k);
   el.hidden = false;
   el.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${ui.sheet()}</div>`;
-  if (keep) { const q = el.querySelector('[data-in="pickQ"]'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+  const q = keep && el.querySelector(`[data-in="${keep}"]`);
+  if (q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
 }
 function confirmSheet(title, text, okLabel, onOk) {
   ui.confirmOk = onOk;
@@ -1235,16 +1302,25 @@ const actions = {
   exRemove: (t) => { ui.schemaEx = null; editProgram((p) => L.removeExercise(p, ui.schemaDay, t.dataset.id)); },
   exReplace: (t) => pickerSheet(t.dataset.id),
   addEx: () => pickerSheet(null),
+  volWeek: (t) => { ui.volWeek = t.dataset.id; render(); },
   pickM: (t) => { ui.pick.muscle = t.dataset.m; renderSheet(); },
+  pickEditM: () => { ui.pick.editM = true; renderSheet(); },
+  pickMus: (t) => { ui.pick.custom = nextMuscles(newMuscles().muscles, t.dataset.m); ui.pick.editM = true; renderSheet(); },
+  exEditM: (t) => { ui.musEdit = ui.musEdit === t.dataset.id ? null : t.dataset.id; render(); },
+  exMus: (t) => { const e = L.exercise(data, t.dataset.id); update((d) => L.setMuscles(d, e.id, nextMuscles(e.muscles, t.dataset.m))); ui.setsNote = e.id; render(); },
+  fixMus: (t) => { const e = L.exercise(data, t.dataset.id); const g = L.doubtfulCustom(e); if (g) { update((d) => L.setMuscles(d, e.id, g)); toast(`${e.name} telt nu als ${L.musclesText(g)}`); } },
   pickEx: (t) => placeExercise(L.exercise(data, t.dataset.id)),
   info: (t) => infoSheet(t.dataset.id, t.dataset.from || ""),
   infoBack: () => { const p = ui.pick; pickerSheet(p.replaceId); Object.assign(ui.pick, { q: p.q, muscle: p.muscle }); renderSheet(); },
   infoPick: (t) => placeExercise(L.exercise(data, t.dataset.id)),
   createEx: () => {
-    const name = $("#newName").value.trim();
+    const name = ui.pick.newName.trim();
     if (!name) return toast("Geef je oefening een naam");
-    const m = $("#newMuscle").value;
-    const e = { id: "c" + Date.now(), name, cue: "", sets: 3, repMin: 8, repMax: 12, inc: 2.5, bodyweight: false, muscles: { [m]: 1 }, rest: 90, tip: "", src: [], rir: 1, dropSets: 0, supersetWithNext: false };
+    const { muscles } = newMuscles();
+    if (!muscles) { ui.pick.editM = true; renderSheet(); return toast("Kies eerst de hoofdspier"); }
+    // More than one working muscle means a multi-joint lift: longer rest, like the library.
+    const multi = Object.keys(muscles).length > 1;
+    const e = { id: "c" + Date.now(), name, cue: "", sets: 3, repMin: multi ? 6 : 8, repMax: multi ? 10 : 12, inc: 2.5, bodyweight: false, muscles, rest: multi ? 120 : 90, tip: "", src: [], rir: multi ? 2 : 1, dropSets: 0, supersetWithNext: false };
     data.customExercises = [...data.customExercises, e];
     placeExercise(e);
   },
@@ -1330,6 +1406,7 @@ document.addEventListener("change", (ev) => {
 });
 document.addEventListener("input", (ev) => {
   if (ev.target.dataset.in === "pickQ") { ui.pick.q = ev.target.value; renderSheet(); }
+  if (ev.target.dataset.in === "newName") { ui.pick.newName = ev.target.value; renderSheet(); }
 });
 
 Object.assign(actions, genActions, tourActions);

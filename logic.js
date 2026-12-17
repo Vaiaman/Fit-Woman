@@ -23,6 +23,82 @@ export const MUSCLES = {
 };
 
 const LIB = Object.fromEntries(LIBRARY.map((e) => [e.id, e]));
+// ---------- scoring a custom exercise ----------
+/**
+ * Muscle profiles by movement, the same weights the library uses: the main muscle counts 1 set,
+ * muscles that help count 0,5 (fractional counting, as in the Pelland dose-response analyses).
+ * Checked top to bottom, so the more specific names come first.
+ */
+const PRESS = { borst: 1, "schouders-voor": 0.5, triceps: 0.5 };
+const ROW = { rug: 1, "schouders-achter": 0.5, biceps: 0.5 };
+const MUSCLE_RULES = [
+  [/rear|reverse (pec|fly)|face ?pull|achterkant schouder|achterste/, { "schouders-achter": 1, rug: 0.5 }],
+  [/lateral|zijwaarts|side raise|lean.?away|y.?raise|upright/, { "schouders-zij": 1 }],
+  [/front raise|voorwaarts heffen/, { "schouders-voor": 1 }],
+  [/leg ext|beenstrek|sissy/, { quadriceps: 1 }],
+  [/wrist|pols|forearm|onderarm|adduct/, null],
+  [/(leg|hamstring|been).*curl|curl.*(leg|hamstring|been)|nordic|glute.?ham/, { hamstrings: 1 }],
+  [/calf|kuit/, { kuiten: 1 }],
+  [/crunch|sit.?up|leg raise|knee raise|been heffen|plank|rollout|ab wheel|woodchop|pallof|buik|\babs?\b|dead ?bug|hollow/, { buikspieren: 1 }],
+  [/triceps|tricep|push.?down|pressdown|skull|french|jm press|close.?grip|smalle (grip|greep)/, { triceps: 1 }],
+  [/curl|biceps|bicep/, { biceps: 1 }],
+  [/shoulder press|schouder.?press|overhead press|military|\bohp\b|arnold|landmine press|push press/, { "schouders-voor": 1, triceps: 0.5 }],
+  [/fly|flye|pec ?deck|crossover|cross.?over|vlinder/, { borst: 1 }],
+  [/shrug/, { rug: 1 }],
+  [/row|roei/, ROW],
+  [/bench|chest|borst|press.*(incline|decline|schuin)|(incline|decline|schuin).*press|push.?up|opdruk|\bdips?\b|svend/, PRESS],
+  [/pull.?up|chin.?up|optrek|pulldown|pull.?down|lat ?(pull|row)|pullover|\blats?\b/, { rug: 1, biceps: 0.5 }],
+  [/romanian|\brdl\b|stiff|good ?morning|single.?leg deadlift|hinge/, { hamstrings: 1, bilspieren: 0.5 }],
+  [/deadlift|trap ?bar|rack pull|sumo/, { bilspieren: 1, hamstrings: 0.5, rug: 0.5 }],
+  [/hip thrust|thrust|bridge|brug/, { bilspieren: 1, hamstrings: 0.5 }],
+  [/back ext|hyperext|rugstrek/, { bilspieren: 1, hamstrings: 0.5 }],
+  [/abduct|kickback|glute|bil/, { bilspieren: 1 }],
+  [/lunge|uitval|step.?up|opstap/, { bilspieren: 1, quadriceps: 0.5 }],
+  [/split squat|squat|hack|leg press|beenpers|pendulum|belt|kniebuig|\bv.?squat/, { quadriceps: 1, bilspieren: 0.5 }],
+  [/swing|pull.?through/, { bilspieren: 1, hamstrings: 0.5 }],
+  [/press|druk/, PRESS],
+];
+
+/** Muscles of a custom exercise guessed from its name; null when the name gives no clue. */
+export function guessMuscles(name) {
+  const n = ` ${String(name || "").toLowerCase()} `;
+  const hit = MUSCLE_RULES.find(([re]) => re.test(n));
+  return hit?.[1] ? { ...hit[1] } : null;
+}
+
+/** "Borst · Triceps ½": how an exercise counts toward weekly sets (½ = helps, counts half a set). */
+export const musclesText = (muscles) => Object.entries(muscles || {}).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1])
+  .map(([m, w]) => `${MUSCLES[m] || m}${w < 1 ? " ½" : ""}`).join(" · ");
+
+/** One tap on a muscle chip: off → helps (0,5) → main (1) → off. At least one main muscle stays. */
+export function cycleMuscle(muscles, m) {
+  const out = { ...(muscles || {}) };
+  const w = out[m] || 0;
+  if (w === 0) out[m] = 0.5; else if (w === 0.5) out[m] = 1; else delete out[m];
+  return Object.values(out).some((x) => x >= 1) ? out : muscles;
+}
+
+/** Custom exercises whose stored muscles disagree with what the name suggests (for a one-tap fix). */
+export function doubtfulCustom(e) {
+  if (!e || LIB[e.id]) return null;
+  const g = guessMuscles(e.name);
+  if (!g) return null;
+  const main = (x) => Object.entries(x).sort((a, b) => b[1] - a[1])[0]?.[0];
+  return main(g) !== main(e.muscles || {}) ? g : null;
+}
+
+/** Sets an exercise's muscles everywhere it is used: the schema, saved schemas and the custom list. */
+export function setMuscles(d, exId, muscles) {
+  const fix = (e) => (e.id === exId ? { ...e, muscles: { ...muscles } } : e);
+  const fixProgram = (p) => (p ? { ...p, days: p.days.map((x) => ({ ...x, exercises: x.exercises.map(fix) })) } : p);
+  return {
+    ...d,
+    program: fixProgram(d.program),
+    savedPrograms: (d.savedPrograms || []).map((s) => (s.program ? { ...s, program: fixProgram(s.program) } : s)),
+    customExercises: (d.customExercises || []).map(fix),
+  };
+}
+
 export const libGet = (id) => LIB[id];
 
 // ---------- dates (local time, so a training at 23:30 still counts for today) ----------
@@ -413,6 +489,33 @@ export function muscleSets(program, week = 12) {
   const out = {};
   for (const day of program.days) day.exercises.forEach((e, i) => { for (const [m, f] of Object.entries(e.muscles || {})) out[m] = (out[m] || 0) + f * setsFor(e, i, week, program.buildUp); });
   return out;
+}
+
+/** Sets that count as hard: logged RIR 0–3, or no RIR logged. Sets further from failure add little growth [7]. */
+export const HARD_RIR = 3;
+/**
+ * Hard sets per muscle actually done in [from, to) (dates as yyyy-mm-dd), with the same 1 / 0,5
+ * counting as the schema. Drop sets are left out: they extend a set rather than add one.
+ */
+export function doneMuscleSets(d, from, to) {
+  const out = {};
+  for (const s of d.sessions) {
+    if (s.date < from || s.date >= to) continue;
+    for (const it of s.items) {
+      const e = exercise(d, it.exId);
+      if (!e) continue;
+      const n = it.sets.filter((x) => !x.drop && (x.rir == null || x.rir <= HARD_RIR)).length;
+      for (const [m, w] of Object.entries(e.muscles || {})) out[m] = (out[m] || 0) + w * n;
+    }
+  }
+  return out;
+}
+/** How many planned muscles landed in the 10–20 band of hard sets in the week starting on monday. */
+export function inBand(d, monday, lo = 10, hi = 20) {
+  const plan = muscleSets(d.program, currentWeek(d));
+  const done = doneMuscleSets(d, monday, addDays(monday, 7));
+  const keys = Object.keys(plan).filter((m) => plan[m] >= 1 && m !== "schouders-voor");
+  return { hit: keys.filter((m) => (done[m] || 0) >= lo && (done[m] || 0) <= hi).length, of: keys.length };
 }
 
 /** Superset letters for a day: consecutive linked exercises share a letter (A1, A2, B1 …). */
