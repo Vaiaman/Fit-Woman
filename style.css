@@ -188,7 +188,7 @@ input.text, textarea.text, select.text { width: 100%; background: var(--surface2
 textarea.text { min-height: 110px; resize: vertical; }
 
 /* Volume bars */
-.vol { display: grid; grid-template-columns: 112px 1fr 38px; gap: 8px; align-items: center; font-size: 14px; }
+.vol { display: grid; grid-template-columns: 112px 1fr minmax(38px, auto); gap: 8px; align-items: center; font-size: 14px; }
 .vol .track { height: 8px; border-radius: 4px; background: var(--surface2); position: relative; overflow: hidden; }
 .vol .band { position: absolute; top: 0; bottom: 0; left: calc(10 / 24 * 100%); width: calc(10 / 24 * 100%); background: var(--band); }
 .vol .fill { position: absolute; top: 0; bottom: 0; left: 0; background: var(--accent); border-radius: 4px; }
@@ -311,3 +311,10 @@ nav.tabs button.on svg { background: var(--primary); color: #fff; }
 .volnote.warn { background: var(--tip); }
 .setadj { min-height: 36px; }
 .setadj .link { font-size: 14px; }
+/* 2.4: how a custom exercise counts toward weekly sets */
+.scorebox { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface2); }
+.scorebox .tiny { flex-basis: 100%; }
+.scorebox.warn { border-left: 3px solid var(--warn); }
+.mchips .chip.half { border-color: var(--primary); color: var(--accent); }
+.vol .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .7; }
+.vol .end small { font-weight: 400; font-size: 11px; }
