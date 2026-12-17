@@ -301,7 +301,13 @@ export function consistentWeeks(d, perWeek = 3) {
 // ---------- progression ----------
 /** Epley estimate of a one-rep max, capped at 12 reps where the formula stops being useful. */
 export const e1rm = (kg, reps) => (kg > 0 ? kg * (1 + Math.min(reps, 12) / 30) : 0);
-export const setScore = (e, s) => (e.bodyweight ? s.kg * 100 + s.reps : e1rm(s.kg, s.reps));
+/**
+ * Reps the set was worth: done reps plus the reps left in reserve, so 8 reps with 2 left counts like
+ * 10 to failure (RIR-based estimate, Helms et al. [24]). Without a logged RIR the set counts as taken
+ * to failure, which keeps older sets on the safe side.
+ */
+export const effReps = (s) => s.reps + Math.max(0, Math.min(4, s.rir ?? 0));
+export const setScore = (e, s) => (e.bodyweight ? s.kg * 100 + s.reps : e1rm(s.kg, effReps(s)));
 export const volume = (s) => s.items.reduce((a, i) => a + i.sets.reduce((b, st) => b + st.kg * st.reps, 0), 0);
 
 export function lastFor(d, exId, before) {
@@ -340,6 +346,7 @@ export function suggestion(d, e) {
     const total = last.sets.reduce((a, s) => a + s.reps, 0);
     return { kg: top, reps: last.sets.map((s) => s.reps + 1), text: `Vorige keer ${total} reps totaal. Doel: ${total + 1} of meer.` };
   }
+  if (deloadNow(d)) return { kg: top, reps: last.sets.map((s) => s.reps), text: `Herstelweek: blijf op ${fmt(top)} kg en houd 2–3 reps over. Volgende week pak je de opbouw weer op.` };
   if (work.every((s) => s.reps >= e.repMax)) {
     const kg = round1(top + e.inc);
     return { kg, reps: last.sets.map(() => e.repMin), text: `Alle sets op ${e.repMax} reps. Tijd voor ${fmt(kg)} kg × ${e.repMin}+.` };
@@ -400,12 +407,38 @@ export function buildUpText(week) {
   return "Week 9–12: 4 sets op elke oefening.";
 }
 /** A day with the sets of this week filled in, so every screen shows the same numbers. */
-export function dayForWeek(d, day, week = currentWeek(d)) {
-  if (!d.program.buildUp || !day) return day;
+export function dayForWeek(d, day, week = currentWeek(d), deload = true) {
+  if (!day) return day;
   const inProgram = d.program.days.some((x) => x.id === day.id);
-  if (!inProgram) return day;
-  return { ...day, exercises: day.exercises.map((e, i) => ({ ...e, sets: setsFor(e, i, week, true) })) };
+  let out = d.program.buildUp && inProgram ? { ...day, exercises: day.exercises.map((e, i) => ({ ...e, sets: setsFor(e, i, week, true) })) } : day;
+  // Recovery week: half the sets on the same weights, no drop sets.
+  if (deload && isDeloadWeek(d, week)) out = { ...out, exercises: out.exercises.map((e) => ({ ...e, sets: Math.max(1, Math.ceil(e.sets / 2)), dropSets: 0 })) };
+  return out;
 }
+/** The recovery week the user started from the coach, as the Monday it began. */
+export const isDeloadWeek = (d, week = currentWeek(d)) => !!d.deload && week === weekOf(d, d.deload);
+export const deloadNow = (d) => !!d.deload && mondayOf(today()) === d.deload;
+
+/** Body weight change in % per week over the last 5 weeks (manual entries win over Samsung Health), or null. */
+export function weightTrend(d) {
+  const manual = (d.weights || []).filter((x) => x.kg);
+  const days = new Set(manual.map((x) => x.date));
+  const all = [...manual, ...(d.health?.weights || []).filter((x) => !days.has(x.date))].sort((a, b) => a.date.localeCompare(b.date));
+  const last = all.at(-1);
+  if (!last) return null;
+  const first = all.find((x) => x.date >= addDays(last.date, -35));
+  const weeks = first ? daysBetween(first.date, last.date) / 7 : 0;
+  return weeks >= 1 ? ((last.kg - first.kg) / weeks / first.kg) * 100 : null;
+}
+
+// ---------- sleep (Samsung Health through the Android app) ----------
+/** Average minutes asleep over the last n nights (dated by the morning), or null without data. */
+export function avgSleep(d, n = 7, upTo = today()) {
+  const nights = (d.health?.sleep || []).filter((x) => x.date <= upTo && x.date > addDays(upTo, -n) && x.minutes > 0);
+  return nights.length >= Math.min(3, n) ? nights.reduce((a, x) => a + x.minutes, 0) / nights.length : null;
+}
+export const lastNight = (d) => (d.health?.sleep || []).find((x) => x.date === today()) || null;
+export const hm = (min) => `${Math.floor(min / 60)}:${String(Math.round(min % 60)).padStart(2, "0")}`;
 export const findDayNow = (d, id) => dayForWeek(d, findDay(d, id));
 
 export function freshDraft(d, dayId) {
@@ -531,13 +564,15 @@ export function supersetLabels(list) {
   return out;
 }
 
-export function exerciseSeries(d, e) {
+/** One point per training: the best estimated 1RM (or total reps for bodyweight). all = every cycle, not just this one. */
+export function exerciseSeries(d, e, all = false) {
   let best = 0;
-  return inCycle(d).flatMap((s) => {
-    const sets = s.items.find((i) => i.exId === e.id)?.sets;
+  const list = all ? [...d.sessions].sort((a, b) => a.date.localeCompare(b.date)) : inCycle(d);
+  return list.flatMap((s) => {
+    const sets = s.items.find((i) => i.exId === e.id)?.sets?.filter((x) => !x.drop);
     if (!sets?.length) return [];
     const top = sets.reduce((a, b) => (setScore(e, b) > setScore(e, a) ? b : a));
-    const v = e.bodyweight ? sets.reduce((a, b) => a + b.reps, 0) : e1rm(top.kg, top.reps);
+    const v = e.bodyweight ? sets.reduce((a, b) => a + b.reps, 0) : setScore(e, top);
     const rec = best > 0 && v > best;
     best = Math.max(best, v);
     return [{ date: s.date, value: v, top, record: rec }];
@@ -551,6 +586,32 @@ export function trackedExercises(d) {
   const out = [];
   for (const e of [...prog, ...[...logged].map((id) => exercise(d, id)).filter(Boolean)]) if (!seen.has(e.id)) { seen.add(e.id); out.push(e); }
   return out;
+}
+
+/**
+ * Change of the best point in the last 4 weeks against the 4 weeks before, in %. Comparing best with
+ * best smooths out one bad day; null until both windows hold a training.
+ */
+export function trend4w(series, now = today()) {
+  const a = addDays(now, -28), b = addDays(now, -56);
+  const cur = series.filter((p) => p.date > a), prev = series.filter((p) => p.date > b && p.date <= a);
+  if (!cur.length || !prev.length) return null;
+  const x = Math.max(...cur.map((p) => p.value)), y = Math.max(...prev.map((p) => p.value));
+  return y > 0 ? ((x - y) / y) * 100 : null;
+}
+
+/**
+ * A rep record: more reps than ever before at this weight or heavier. These come far more often than
+ * 1RM records once the beginner gains slow down, so progress stays visible.
+ */
+export function repRecord(d, e, set, before) {
+  if (e.bodyweight || !(set.kg > 0) || !set.reps) return false;
+  let best = 0, seen = false;
+  for (const s of d.sessions) {
+    if (before && s.date >= before) continue;
+    for (const i of s.items) if (i.exId === e.id) for (const st of i.sets) if (!st.drop && st.kg >= set.kg) { seen = true; best = Math.max(best, st.reps); }
+  }
+  return seen && set.reps > best;
 }
 
 export function recordCount(d) {
@@ -603,6 +664,11 @@ export function coachNudges(d) {
   const glute = muscleSets(d.program, currentWeek(d)).bilspieren || 0;
   const gluteFocus = isGluteFocus(d.program);
 
+  const sleep = avgSleep(d, 7);
+  const sleepNote = sleep != null && sleep < 420 ? ` Je sliep de afgelopen week gemiddeld ${hm(sleep)} per nacht. Aanbevolen is 7 uur of meer [47], en slecht slapen kost meetbaar prestatie [48].` : " Check eerst slaap en eten.";
+  const wt = weightTrend(d);
+  const eatNote = wt != null && wt < -0.1 ? ` Je gewicht daalt (${fmt(Math.round(wt * 100) / 100)}% per week); voor groei helpt een klein overschot [36].` : "";
+  const stalled = [];
   for (const e of allExercises(d)) {
     const series = d.sessions
       .filter((s) => s.items.some((i) => i.exId === e.id && i.sets.some((x) => !x.drop)))
@@ -611,9 +677,10 @@ export function coachNudges(d) {
     if (series.length >= 4) {
       const last3 = series.slice(-3);
       const before = Math.max(...series.slice(0, -3));
+      if (Math.max(...last3) <= before) stalled.push(e.name);
       if (Math.max(...last3) <= before) out.push({
         tag: "Stilstand", ex: e.id,
-        text: `${e.name} is al 3 trainingen niet vooruitgegaan. Check eerst slaap en eten. Houd je per set nog 2+ reps over, train dan 1 rep dichter op falen [6, 7]. Helpt dat na 2 weken niet, wissel dan naar een variant voor dezelfde spier (shuffle-knop of Schema).`,
+        text: `${e.name} is al 3 trainingen niet vooruitgegaan.${sleepNote}${eatNote} Houd je per set nog 2+ reps over, train dan 1 rep dichter op falen [6, 7]. Helpt dat na 2 weken niet, wissel dan naar een variant voor dezelfde spier (shuffle-knop of Schema).`,
       });
     }
     const last = lastFor(d, e.id);
@@ -621,6 +688,17 @@ export function coachNudges(d) {
       tag: "Te makkelijk", ex: e.id,
       text: `Bij ${e.name} had je vorige keer in elke set ${e.rir + 2}+ reps over, terwijl je doel ${e.rir} is. Pak de volgende keer zwaarder: de app zet het nieuwe gewicht al klaar.`,
     });
+  }
+
+  // Several lifts stuck at once points at fatigue rather than one exercise: offer a recovery week.
+  // Not as a fixed week (a planned deload gave no extra growth, Coleman et al. 2024 [49]) but when the data ask for it.
+  const recent = d.deload && d.deload > addDays(today(), -42);
+  if (stalled.length >= 3 && !recent && !deloadNow(d)) {
+    out.unshift({
+      tag: "Herstelweek", action: "deload",
+      text: `${stalled.length} oefeningen staan tegelijk stil (${stalled.slice(0, 3).join(", ")}${stalled.length > 3 ? " …" : ""}). Dat wijst eerder op vermoeidheid dan op je schema.${sleep != null && sleep < 420 ? ` Je slaap (${hm(sleep)} gemiddeld) speelt waarschijnlijk mee.` : ""} Een week met de helft van je sets op hetzelfde gewicht geeft je lichaam tijd om bij te komen [49].`,
+    });
+    return out.filter((o) => o.tag !== "Stilstand").slice(0, 4);
   }
 
   if (gluteFocus && glute < 10) out.push({ tag: "Billen", text: `Je schema geeft je bilspieren nu ${fmt(glute)} sets per week. Voor jouw doel is 12–20 een goede werkrange [4, 5]: voeg een hip thrust, abductie of kickback toe in Schema.` });

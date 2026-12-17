@@ -318,3 +318,7 @@ nav.tabs button.on svg { background: var(--primary); color: #fff; }
 .mchips .chip.half { border-color: var(--primary); color: var(--accent); }
 .vol .tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text); opacity: .7; }
 .vol .end small { font-weight: 400; font-size: 11px; }
+.trend { margin: 0; font-size: 14px; color: var(--muted); }
+.trend.up b { color: var(--done); }
+.trend.down b { color: var(--warn); }
+.small.warn { color: var(--warn); }

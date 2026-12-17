@@ -9,7 +9,7 @@ import { exerciseSvg, hasDrawing } from "./exviz.js";
 const KEY = "fitman.v1";
 /** Fit Woman stored its data under this key on the same address; it is read once and left in place as a backup. */
 const LEGACY = "fitwoman.v1";
-const VERSION = "2.4";
+const VERSION = "2.5";
 const A = window.FitmanAndroid || null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -168,6 +168,18 @@ function weighCard() {
   return `<section class="card nudge row"><span class="nudge-ico">${svg("scale")}</span><span class="grow small">${todayIdx === wd ? "Vandaag is weegdag." : "Je weegdag was deze week."} Wat weeg je?</span><button class="btn outline sm" data-a="measureSheet" data-only="kg">Invullen</button></section>`;
 }
 
+/**
+ * Today's context from recovery data: a recovery week, or a short night. Advice, never a block: the user
+ * decides (autonomy, Deci & Ryan 2000). Acute sleep loss costs measurable performance [48].
+ */
+function readinessCard() {
+  if (L.deloadNow(data)) return `<section class="card nudge"><p class="small"><b>Herstelweek.</b> De helft van je sets, op hetzelfde gewicht, met 2–3 reps over. Volgende week train je weer volgens je schema.</p><button class="link" data-a="deloadStop">Toch normaal trainen</button></section>`;
+  const n = L.lastNight(data);
+  if (n && n.minutes > 0 && n.minutes < 360 && !data.sessions.some((s) => s.date === L.today()))
+    return `<section class="card nudge"><p class="small"><b>Je sliep ${L.hm(n.minutes)}.</b> Prima om te trainen, maar verwacht minder. Houd je gewicht gelijk en stop een rep eerder dan je doel-RIR [48].</p></section>`;
+  return "";
+}
+
 function renderTraining() {
   const dr = currentDraft();
   const day = L.findDayNow(data, dr.dayId);
@@ -188,6 +200,7 @@ function renderTraining() {
   let h = header(esc(day.name)) + `
     <div class="row small"><span class="muted grow">${w > 12 ? "Cyclus afgerond" : `Week ${w} van 12`} · deze week</span><span class="weekdots">${Array.from({ length: target }, (_, i) => `<i class="${i < thisWeek ? "on" : ""}"></i>`).join("")}</span><span>${Math.min(thisWeek, target)}/${target}</span></div>
     ${weighCard()}
+    ${readinessCard()}
     ${toggles.length > 1 ? `<div class="seg" role="tablist" aria-label="Kies je training">${toggles.map((t) => `<button class="${t.id === dr.dayId ? "on" : ""}" data-a="day" data-id="${t.id}">${esc(t.label)}</button>`).join("")}</div>` : ""}
     <p class="small muted">${plan ? "Volgens je weekplanning · " : ""}± ${L.estimatedMinutes(day)} min, inclusief rust en warming-up.</p>`;
 
@@ -270,7 +283,7 @@ function markDone(slotId, i, idx) {
   if (!reps) { toast("Vul eerst je reps in"); return; }
   const kg = L.toKg(s.kg || s.hint);
   const best = L.bestScore(data, e, L.today());
-  const pr = best > 0 && L.setScore(e, { kg, reps }) > best;
+  const pr = best > 0 && L.setScore(e, { kg, reps, rir: s.rir }) > best;
   editSet(slotId, i, (x) => ({ ...x, done: true, reps: String(reps), kg: L.fmt(kg), pr }));
   if (pr) toast("Persoonlijk record!");
   buzz(40);
@@ -304,6 +317,13 @@ function finishTraining() {
     const b = e ? L.bestScore(data, e, dr.date) : 0;
     return e && b > 0 && Math.max(...it.sets.map((s) => L.setScore(e, s))) > b ? e.name : null;
   }).filter(Boolean);
+  // Rep records: more reps than ever at this weight or heavier (not counted again when it is already a 1RM record).
+  const repRecords = items.map((it) => {
+    const e = L.exercise(data, it.exId);
+    if (!e || records.includes(e.name)) return null;
+    const s = it.sets.filter((x) => !x.drop && L.repRecord(data, e, x, dr.date)).sort((a, b) => b.kg - a.kg)[0];
+    return s ? `${e.name} ${L.fmt(s.kg)} kg × ${s.reps}` : null;
+  }).filter(Boolean);
   const vol = L.volume(session);
   const delta = prev ? Math.round((vol / L.volume(prev) - 1) * 100) : null;
   ui.restStart = 0;
@@ -314,6 +334,7 @@ function finishTraining() {
     <h2>Lekker gewerkt!</h2>
     <p>${esc(day.name)} staat erin. Training ${n} van ${L.cycleSessions(data)} deze cyclus.</p>
     ${records.length ? `<p><span class="pill record">Records</span> ${records.map(esc).join(", ")}</p>` : ""}
+    ${repRecords.length ? `<p><span class="pill record">Meeste reps ooit</span> ${repRecords.map(esc).join(", ")}</p>` : ""}
     <p class="small muted">Volume ${Math.round(vol).toLocaleString("nl-NL")} kg${delta != null ? ` · ${delta >= 0 ? "+" : ""}${delta}% t.o.v. vorige keer` : ""}</p>
     ${P().feedback ? `<h3>Hoe ging het?</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((r) => `<button data-a="rate" data-n="${r}" class="${ui.rating === r ? "on" : ""}">${r}</button>`).join("")}</div>
@@ -363,7 +384,7 @@ function renderCurrentSchema() {
   const raw = p.days.find((x) => x.id === ui.schemaDay) || p.days[0];
   ui.schemaDay = raw.id;
   const week = Math.min(12, L.currentWeek(data));
-  const day = L.dayForWeek(data, raw, week);
+  const day = L.dayForWeek(data, raw, week, false);
   const groups = L.supersetLabels(day.exercises);
   const tech = P().techniques;
   let h = `<section class="card row"><div class="grow"><span class="label muted">Huidig schema</span><h3>${esc(p.name)}</h3><p class="small muted">${p.days.length} ${p.days.length === 1 ? "dag" : "dagen"} · ${L.weeklyTarget(data)}× per week</p></div><button class="btn outline sm" data-a="msShare" data-id="">Delen</button></section>
@@ -717,7 +738,9 @@ function renderTrainingProgress() {
   const tracked = L.trackedExercises(data);
   const ex = tracked.find((e) => e.id === ui.progressEx) || tracked[0];
   ui.progressEx = ex?.id;
-  const series = ex ? L.exerciseSeries(data, ex) : [];
+  const allTime = ui.progAll === true;
+  const series = ex ? L.exerciseSeries(data, ex, allTime) : [];
+  const trend = ex ? L.trend4w(L.exerciseSeries(data, ex, true)) : null;
   const max = Math.max(target, ...stats.map((s) => Math.max(s.sessions, s.target)));
   let h = `<div class="tiles">
       <div class="tile"><span class="label muted">Deze week</span><b>${stats[w - 1].sessions}/${stats[w - 1].target}</b><span class="small muted">trainingen</span></div>
@@ -734,8 +757,10 @@ function renderTrainingProgress() {
       <p class="small muted">Gekleurd is een week waarin je je weekdoel haalde (bij een aangepaste week: je planning). Eén gemiste week per cyclus breekt je reeks niet.</p></section>`;
   if (ex) h += `<section class="card"><h3>Per oefening</h3>
       <select class="text" data-in="progEx">${tracked.map((e) => `<option value="${e.id}" ${e.id === ex.id ? "selected" : ""}>${esc(e.name)}</option>`).join("")}</select>
-      ${series.length ? lineChart(series.map((p) => ({ v: p.value, record: p.record })), "var(--accent)") : '<div class="empty">Nog niet gelogd deze cyclus.</div>'}
-      ${series.length ? `<p class="small muted">Laatst: ${L.fmt(series.at(-1).top.kg)} kg × ${series.at(-1).top.reps}. Gouden punten zijn records. ${ex.bodyweight ? "Lijn = totaal reps." : "Lijn = geschat 1RM (Epley)."}</p>` : ""}</section>`;
+      <div class="seg small" role="tablist" aria-label="Periode">${[[false, "Deze cyclus"], [true, "Alles"]].map(([v, label]) => `<button class="${allTime === v ? "on" : ""}" data-a="progAll" data-v="${v}" role="tab" aria-selected="${allTime === v}">${label}</button>`).join("")}</div>
+      ${trend != null ? `<p class="trend ${trend > 0.5 ? "up" : trend < -0.5 ? "down" : ""}"><b>${trend >= 0 ? "+" : "−"}${Math.abs(trend).toFixed(1).replace(".", ",")}%</b> ${ex.bodyweight ? "reps" : "geschat 1RM"} in de laatste 4 weken t.o.v. de 4 weken ervoor</p>` : ""}
+      ${series.length ? lineChart(series.map((p) => ({ v: p.value, record: p.record })), "var(--accent)") : `<div class="empty">${allTime ? "Nog niet gelogd." : "Nog niet gelogd deze cyclus."}</div>`}
+      ${series.length ? `<p class="small muted">Laatst: ${L.fmt(series.at(-1).top.kg)} kg × ${series.at(-1).top.reps}${series.at(-1).top.rir != null ? ` · ${series.at(-1).top.rir} RIR` : ""}. Gouden punten zijn records. ${ex.bodyweight ? "Lijn = totaal reps." : "Lijn = geschat 1RM (Epley), met je RIR erbij opgeteld: 8 reps met 2 over telt als 10 [24]."}</p>` : ""}</section>`;
   h += doneVolumeCard();
   return h;
 }
@@ -791,6 +816,7 @@ function renderBody() {
     ${lineChart(kg.map((x) => ({ v: x.kg })), "var(--pastel)")}
     ${rate ? `<p class="small muted">Dat is ${rate.pct >= 0 ? "+" : "−"}${Math.abs(rate.pct).toFixed(2).replace(".", ",")}% per week. Voor spieropbouw met weinig vet is 0,25–0,5% per week een goed tempo [36].</p>` : `<p class="small muted">Weeg jezelf één keer per week, op hetzelfde moment, bijvoorbeeld op je weegdag na het opstaan.</p>`}</section>`;
   h += stepsCard();
+  h += sleepCard();
   if (measures.length) {
     const cur = measures.includes(ui.measure) ? ui.measure : measures[0];
     ui.measure = cur;
@@ -835,6 +861,19 @@ function stepsCard() {
   const avg = week.length ? Math.round(week.reduce((a, x) => a + x.steps, 0) / week.length) : 0;
   return `<section class="card row"><span class="nudge-ico">${svg("progress")}</span><div class="grow"><b class="big-inline">${today.toLocaleString("nl-NL")}</b> <span class="small muted">stappen vandaag</span><p class="small muted">Uit Samsung Health · gemiddeld ${avg.toLocaleString("nl-NL")} per dag</p></div></section>`;
 }
+/** Sleep from Samsung Health: last night, the 7-night average and two weeks as a line against 7 hours [47]. */
+function sleepCard() {
+  if (!A || ui.healthStatus !== "ok") return "";
+  if (!data.health?.sleepOk) return `<section class="card row"><span class="nudge-ico">${svg("progress")}</span><div class="grow"><b>Slaap uit Samsung Health</b><p class="small muted">Geef Fitman ook toegang tot je slaap. Dan houdt je coach rekening met korte nachten.</p></div><button class="btn outline sm" data-a="sleepLink">Koppel</button></section>`;
+  const nights = (data.health.sleep || []).filter((x) => x.minutes > 0).slice(-14);
+  if (!nights.length) return `<section class="card"><span class="label muted">Slaap</span><p class="small muted">Nog geen slaap gevonden in Samsung Health. Draag je telefoon of horloge niet 's nachts, dan blijft dit leeg.</p></section>`;
+  const avg = L.avgSleep(data, 7);
+  const last = nights.at(-1);
+  return `<section class="card"><div class="row"><span class="label muted grow">Slaap</span><span class="small muted">${L.niceDate(last.date)} · Samsung Health</span></div>
+    <div class="row big-num"><b>${L.hm(last.minutes)}</b><span class="muted">uur</span><span class="grow"></span>${avg != null ? `<span class="small ${avg >= 420 ? "accent" : "warn"}">gem. ${L.hm(avg)} (7 nachten)</span>` : ""}</div>
+    ${lineChart(nights.map((x) => ({ v: x.minutes / 60 })), "var(--pastel)")}
+    <p class="small muted">Volwassenen hebben 7 uur of meer nodig [47]. Een korte nacht kost meetbaar prestatie [48]; je coach houdt er rekening mee.</p></section>`;
+}
 function refreshHealth() {
   if (!A) return;
   try { ui.healthStatus = A.healthStatus(); } catch (e) { ui.healthStatus = "unavailable"; }
@@ -845,7 +884,7 @@ window.onFitmanHealth = (json) => {
   try {
     const r = typeof json === "string" ? JSON.parse(json) : json;
     if (r.status) ui.healthStatus = r.status;
-    if (r.steps || r.weights) update((d) => ({ ...d, health: { steps: r.steps || d.health.steps, weights: r.weights || d.health.weights, at: new Date().toISOString() } }));
+    if (r.steps || r.weights) update((d) => ({ ...d, health: { steps: r.steps || d.health.steps, weights: r.weights || d.health.weights, sleep: r.sleep || d.health.sleep || [], sleepOk: !!r.sleepOk, at: new Date().toISOString() } }));
     else render();
   } catch (e) { /* ignore a bad answer */ }
 };
@@ -879,7 +918,7 @@ function renderCoach() {
     h += `<section class="card install"><h3>Zet Fitman op je beginscherm</h3><p class="small">iPhone: open deze pagina in Safari, tik op het deel-icoon (vierkant met pijl) en kies <b>Zet op beginscherm</b>. Android: menu ⋮ › <b>Toevoegen aan startscherm</b>. Dan opent hij als een app en blijven je gegevens bewaard.</p></section>`;
   // One clear next step lowers the threshold to act (ability in the Fogg model).
   h += `<section class="card hl"><span class="label accent">Advies voor deze week</span>${nudges.length
-    ? nudges.map((n) => `<div class="stack" style="gap:2px"><span class="label" style="color:var(--done)">${n.tag}</span><p>${esc(n.text)}</p></div>`).join("")
+    ? nudges.map((n) => `<div class="stack" style="gap:2px"><span class="label" style="color:var(--done)">${n.tag}</span><p>${esc(n.text)}</p>${n.action === "deload" ? `<button class="btn primary sm" data-a="deloadStart">Start herstelweek</button>` : ""}</div>`).join("")
     : `<p>${data.sessions.length ? "Alles loopt volgens plan. Blijf in elke training één rep of een paar kilo winnen; ik meld me hier zodra iets stil komt te staan." : "Log je eerste trainingen. Na een paar weken zie je hier persoonlijke tips: waar je stil staat en waar je zwaarder kunt."}</p>`}</section>`;
 
   h += renderPlanner();
@@ -1303,6 +1342,10 @@ const actions = {
   exReplace: (t) => pickerSheet(t.dataset.id),
   addEx: () => pickerSheet(null),
   volWeek: (t) => { ui.volWeek = t.dataset.id; render(); },
+  progAll: (t) => { ui.progAll = t.dataset.v === "true"; render(); },
+  deloadStart: () => { update((d) => ({ ...d, deload: L.mondayOf(L.today()), draft: d.draft && !Object.values(d.draft.items).flat().some((x) => x.done) ? null : d.draft })); toast("Herstelweek staat aan"); },
+  deloadStop: () => { update((d) => ({ ...d, deload: null, draft: d.draft && !Object.values(d.draft.items).flat().some((x) => x.done) ? null : d.draft })); },
+  sleepLink: () => { try { A?.requestHealth(); } catch (e) { toast("Health Connect kon niet worden geopend"); } },
   pickM: (t) => { ui.pick.muscle = t.dataset.m; renderSheet(); },
   pickEditM: () => { ui.pick.editM = true; renderSheet(); },
   pickMus: (t) => { ui.pick.custom = nextMuscles(newMuscles().muscles, t.dataset.m); ui.pick.editM = true; renderSheet(); },
