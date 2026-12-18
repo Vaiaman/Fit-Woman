@@ -10,7 +10,7 @@ export const FOCUS = {
   schouders: "Schouders", armen: "Armen", billen: "Billen", benen: "Benen",
 };
 export const LEVELS = { nieuw: "Net begonnen (< 6 mnd)", basis: "6 mnd – 2 jaar", gevorderd: "2 – 5 jaar", ervaren: "5+ jaar", pauze: "Weer bezig na een pauze" };
-export const PLACES = { gym: "Volledige sportschool", klein: "Kleine gym (dumbbells + kabels)", thuis: "Thuis met dumbbells" };
+export const PLACES = { gym: "Volledige sportschool", klein: "Kleine gym (dumbbells + kabels)", thuisstang: "Thuis met dumbbells en optrekstang", thuis: "Thuis met dumbbells" };
 export const INJURIES = { onderrug: "Onderrug", knie: "Knie", schouder: "Schouder", elleboog: "Elleboog of pols", heup: "Heup" };
 export const INTENSITY = { rustig: "Rustig (3 RIR)", stevig: "Stevig (1–2 RIR)", falen: "Tot (bijna) falen (0–1 RIR)" };
 export const REPS = { mix: "Mix (aanbevolen)", zwaar: "Zwaar (5–8)", gemiddeld: "Gemiddeld (8–12)", licht: "Licht (12–20)" };
@@ -57,28 +57,29 @@ const DAY_MUSCLES = {
  * or two squats on one day; a coach thinks in patterns, so the generator does too.
  */
 const PATTERN = {
-  vertical: ["lat-pulldown", "pull-ups", "inverted-row"],
-  horizontal: ["chest-supported-row", "seated-cable-row", "single-arm-cable-row", "machine-row", "one-arm-db-row", "barbell-row"],
-  squat: ["barbell-squat", "hack-squat", "smith-squat", "leg-press", "goblet-squat", "bulgarian-split-squat"],
+  vertical: ["lat-pulldown", "pull-ups", "chin-up", "close-grip-pulldown"],
+  horizontal: ["chest-supported-row", "seated-cable-row", "single-arm-cable-row", "machine-row", "one-arm-db-row", "barbell-row", "t-bar-row", "inverted-row"],
+  squat: ["barbell-squat", "hack-squat", "smith-squat", "leg-press", "goblet-squat", "bulgarian-split-squat", "front-squat", "pendulum-squat"],
   hinge: ["romanian-deadlift", "deadlift"],
   hpress: ["barbell-bench-press", "flat-db-press", "incline-db-press", "flat-chest-press-machine", "incline-sm-press", "dips", "push-up"],
   vpress: ["overhead-press", "shoulder-press-db", "machine-shoulder-press", "smith-shoulder-press"],
 };
 const patternOf = (id) => Object.keys(PATTERN).find((k) => PATTERN[k].includes(id));
 /** Heavy free-weight and machine lifts that need fresh legs or a fresh chest: always first or second in the day [Nunes 2021]. */
-const HEAVY = ["barbell-squat", "hack-squat", "smith-squat", "deadlift", "barbell-bench-press", "overhead-press", "leg-press", "romanian-deadlift"];
+const HEAVY = ["barbell-squat", "front-squat", "hack-squat", "pendulum-squat", "smith-squat", "deadlift", "barbell-bench-press", "overhead-press", "leg-press", "romanian-deadlift"];
 
 /** What each exercise needs. Anything not listed needs a full gym. */
 const EQUIP = {
   dumbbell: ["incline-db-press", "flat-db-press", "one-arm-db-row", "shoulder-press-db", "db-lateral-raise", "incline-db-curl", "hammer-curl",
     "bulgarian-split-squat", "walking-lunge", "romanian-deadlift", "hip-thrust", "overhead-triceps-extension", "standing-calf-raise",
-    "goblet-squat", "reverse-lunge", "step-up", "glute-bridge"],
+    "goblet-squat", "reverse-lunge", "step-up", "glute-bridge", "farmer-walk"],
   cable: ["cable-fly", "lat-pulldown", "seated-cable-row", "single-arm-cable-row", "cable-lateral-raise", "facepulls", "rear-delt-cable-fly",
-    "triceps-pushdown", "cable-kickback", "cable-crunch", "straight-arm-pulldown", "overhead-cable-triceps", "bayesian-curl"],
-  bar: ["pull-ups", "dips", "hanging-leg-raise", "inverted-row"],
+    "triceps-pushdown", "cable-kickback", "cable-crunch", "straight-arm-pulldown", "overhead-cable-triceps", "bayesian-curl",
+    "close-grip-pulldown", "cable-curl", "cable-woodchop"],
+  bar: ["pull-ups", "chin-up", "dips", "hanging-leg-raise", "inverted-row"],
   body: ["push-up", "nordic-curl", "ab-wheel", "crunch"],
 };
-const PLACE_ALLOWS = { gym: null, klein: ["dumbbell", "cable", "bar", "body"], thuis: ["dumbbell", "body"] };
+const PLACE_ALLOWS = { gym: null, klein: ["dumbbell", "cable", "bar", "body"], thuisstang: ["dumbbell", "bar", "body"], thuis: ["dumbbell", "body"] };
 /** Home and bodyweight options: second choice in a full gym, so a gym schema keeps its loadable lifts. */
 const HOME = ["push-up", "inverted-row", "goblet-squat", "glute-bridge"];
 /** In the library to pick by hand, never chosen by the generator: needs coaching or a slow build-up. */
@@ -89,15 +90,15 @@ const sameFamily = (x, y) => FAMILY.some((f) => f.includes(x) && f.includes(y));
 
 /** Exercises left out for a complaint; a gentler option for the same muscle is picked instead. */
 const AVOID = {
-  onderrug: ["barbell-squat", "deadlift", "barbell-row", "romanian-deadlift", "overhead-press", "smith-squat"],
-  knie: ["barbell-squat", "hack-squat", "smith-squat", "bulgarian-split-squat", "walking-lunge", "leg-extension", "goblet-squat", "reverse-lunge", "step-up"],
-  schouder: ["barbell-bench-press", "dips", "overhead-press", "smith-shoulder-press", "shoulder-press-db"],
-  elleboog: ["skull-crusher", "barbell-curl", "preacher-curl", "dips"],
+  onderrug: ["barbell-squat", "deadlift", "barbell-row", "romanian-deadlift", "overhead-press", "smith-squat", "t-bar-row", "front-squat", "back-extension"],
+  knie: ["barbell-squat", "front-squat", "pendulum-squat", "hack-squat", "smith-squat", "bulgarian-split-squat", "walking-lunge", "leg-extension", "goblet-squat", "reverse-lunge", "step-up"],
+  schouder: ["barbell-bench-press", "close-grip-bench", "dips", "overhead-press", "smith-shoulder-press", "shoulder-press-db"],
+  elleboog: ["skull-crusher", "barbell-curl", "preacher-curl", "dips", "close-grip-bench"],
   heup: ["deadlift", "bulgarian-split-squat", "walking-lunge", "reverse-lunge", "step-up"],
 };
 
 /** Heavy on the whole body and slow to recover from; only first choice when strength is the goal. */
-const TIRING = ["deadlift", "barbell-row"];
+const TIRING = ["deadlift", "barbell-row", "t-bar-row"];
 /** Lifts that suit heavy sets of 3–6; preferred when strength is part of the goal. */
 const STRONG = ["barbell-squat", "hack-squat", "leg-press", "deadlift", "romanian-deadlift", "barbell-bench-press", "incline-db-press",
   "flat-db-press", "overhead-press", "shoulder-press-db", "barbell-row", "chest-supported-row", "pull-ups"];
