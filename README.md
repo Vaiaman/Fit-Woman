@@ -10,11 +10,11 @@ Vier tabs plus instellingen achter het tandwiel:
 
 | Tab | Wat |
 |---|---|
-| Training | de training van vandaag, sets loggen, rusttimer, weegkaart op weegdag |
+| Training | de training van vandaag, sets loggen, rusttimer, weegkaart op weegdag, spaarpot en korte versie (2.7) |
 | Schema | Huidig · Mijn schema's · Nieuw schema (vragenlijst) |
 | Voortgang | Training (weken op schema, records, per oefening) en Lichaam (gewicht, stappen, omtrek) |
 | Coach | advies, Plan je week, cyclus, kennis |
-| Instellingen | kleurenpalet (groen, blauw, wit, roze), rusttimer, RIR, supersets/dropsets, weegdag, omtrekmaten, back-up, feedback, bronnen |
+| Instellingen | kleurenpalet (groen, blauw, wit, roze), rusttimer, RIR, supersets/dropsets, weegdag, omtrekmaten, motivatie (spaarpot, als-dan-plan, meldingen op Android), back-up, feedback, bronnen |
 
 Wat vroeger een aparte app was, is nu een startschema plus instellingen: Full body 2 dagen (Fitman), Billen & benen 3 dagen (Fit Woman) en Push/pull/legs 6 dagen (Fitman Max).
 

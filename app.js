@@ -9,7 +9,7 @@ import { exerciseSvg, hasDrawing } from "./exviz.js";
 const KEY = "fitman.v1";
 /** Fit Woman stored its data under this key on the same address; it is read once and left in place as a backup. */
 const LEGACY = "fitwoman.v1";
-const VERSION = "2.6";
+const VERSION = "2.7";
 const A = window.FitmanAndroid || null;
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -22,6 +22,10 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const DEFAULT_PROFILE = {
   theme: "groen", rest: "af", rir: false, techniques: false, prefill: true, tipsOpen: false, wake: true,
   weighDay: 0, measures: ["waist"], feedback: true, femaleTopics: false,
+  // 2.7: savings pot and week-end reminders (Android). Off by default: a pot is a promise the user makes himself.
+  potOn: false, potAmount: 200, potSince: null, potSettled: [],
+  notify: false, notifyWarn: 3, notifyLast: 5, notifyTime: 17 * 60,
+  ifThen: "Als ik denk dat ik geen tijd heb, dan doe ik de korte versie.",
 };
 const THEMES = { groen: ["Groen", "#39735F"], blauw: ["Blauw", "#2F6FA8"], wit: ["Wit", "#F4F6F5"], roze: ["Roze", "#B0306E"] };
 const MEASURES = { waist: "Taille", hip: "Heup / billen", chest: "Borst", arm: "Bovenarm" };
@@ -84,7 +88,23 @@ let data = load();
 const ui = { schemaView: "huidig", gen: null, tab: "training", openEx: null, schemaDay: null, schemaEx: null, progressEx: null, sheet: null, restStart: 0, restAdvice: 0, restBuzzed: false, plan: null, progView: "training", tip: {}, measure: null, welcomeTheme: "groen" };
 const P = () => data.profile;
 
-function save() { if (data) localStorage.setItem(KEY, JSON.stringify(data)); }
+function save() { if (data) { localStorage.setItem(KEY, JSON.stringify(data)); syncReminder(); } }
+
+/**
+ * Hands this week's status to the Android app, which shows the week-end reminders even when Fitman is
+ * closed. Older Android apps and iPhone have no setReminder, so nothing happens there.
+ */
+function syncReminder() {
+  if (!A?.setReminder || !data) return;
+  const p = P(), st = L.streak(data);
+  try {
+    A.setReminder(JSON.stringify({
+      on: !!p.notify, warn: p.notifyWarn, last: p.notifyLast, hour: Math.floor(p.notifyTime / 60), minute: p.notifyTime % 60,
+      monday: L.mondayOf(L.today()), done: L.doneInWeek(data), target: L.targetForWeek(data, L.mondayOf(L.today())),
+      coin: p.potOn ? L.potCoin(p.potAmount) : 0, streak: st.weeks, ifThen: p.ifThen || "",
+    }));
+  } catch (e) { /* the reminder is a bonus; logging never depends on it */ }
+}
 function update(f) { data = f(data); save(); render(); }
 function editProgram(f) { update((d) => ({ ...d, program: f(d.program) })); }
 
@@ -106,6 +126,7 @@ const I = {
   down: '<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
 };
 I.close = '<path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>';
+I.lock = '<rect x="5" y="10.5" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" fill="none" stroke="currentColor" stroke-width="2"/>';
 I.info = '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 11v6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="7.6" r="1.3" fill="currentColor"/>';
 const svg = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${I[name]}</svg>`;
 
@@ -185,6 +206,64 @@ function readinessCard() {
   return "";
 }
 
+const DAY_LONG = ["maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag", "zondag"];
+const eur = (n) => "€" + Math.round(n);
+const todayIdx = () => (L.parseDate(L.today()).getDay() + 6) % 7;
+const settleKey = (block) => `${data.program.startDate}:${block}`;
+
+/** One coin per week of the block: kept, at stake, locked into savings, or still to come. */
+function coins(pot) {
+  const label = { safe: "veilig", risk: "op het spel", lost: "vast", todo: "" };
+  return `<div class="coins">${pot.weeks.map((w) => `<div class="coin-w ${w.state}"><span class="coin">${w.state === "lost" ? svg("lock") : eur(pot.coin)}</span>
+    <span class="tiny">wk ${w.week}</span><span class="tiny ${w.comeback ? "accent" : "muted"}">${w.comeback ? `+${eur(pot.coin / 2)} terug` : label[w.state]}</span></div>`).join("")}</div>`;
+}
+
+/**
+ * The week at a glance when it matters: the pot (if on) and, from the warning day on with a training
+ * still open, what is at stake plus the user's own if-then plan and a short way out. An if-then plan
+ * made in advance beats good intentions (Gollwitzer & Sheeran 2006 [56]); the short version makes the
+ * first step small enough that "no time" stops being an excuse.
+ */
+function weekCard(dr) {
+  const p = P(), monday = L.mondayOf(L.today());
+  const target = L.targetForWeek(data, monday), open = Math.max(0, target - L.doneInWeek(data));
+  const late = open > 0 && todayIdx() >= p.notifyWarn;
+  const st = L.streak(data);
+  let h = "";
+  if (p.potOn) {
+    const blk = L.potBlockOf(L.currentWeek(data));
+    const pot = L.potFor(data, blk, p.potAmount, p.potSince);
+    const settled = p.potSettled || [];
+    for (const b of [blk - 1, blk]) {
+      if (b < 1) continue;
+      const x = b === blk ? pot : L.potFor(data, b, p.potAmount, p.potSince);
+      if (!x.done || settled.includes(settleKey(b))) continue;
+      const free = x.amount - x.lost;
+      // Peak-end: the block closes on what was earned, then on what to do with the rest.
+      h += `<section class="card nudge"><p><b>Week ${(b - 1) * 4 + 1}–${b * 4} klaar.</b> ${x.lost ? `${eur(free)} is vrij speelgeld. Zet ${eur(x.lost)} vast op je spaarrekening.` : `Alles gehaald: ${eur(free)} vrij speelgeld. Gun het jezelf.`}</p>
+        <button class="btn outline sm" data-a="potSettle" data-k="${settleKey(b)}" style="align-self:flex-start">${x.lost ? "Gedaan, overgemaakt" : "Top, gezien"}</button></section>`;
+    }
+    if (!pot.done) {
+      const cw = pot.weeks.find((w) => w.monday === monday);
+      const prevLost = pot.weeks.find((w) => w.week === (cw?.week || 0) - 1)?.state === "lost";
+      const line = cw?.state === "safe" ? `Deze week binnen: ${eur(pot.coin)} veilig${cw.comeback ? `, plus ${eur(pot.coin / 2)} comeback` : ""}.`
+        : `Deze week ${target - open}/${target}. Haal je doel en ${eur(pot.coin)} blijft vrij${prevLost ? `, plus ${eur(pot.coin / 2)} terug van vorige week` : ""}.`;
+      h += `<section class="card pot"><div class="row"><div class="grow"><span class="label muted">Spaarpot · week ${(blk - 1) * 4 + 1}–${blk * 4}</span></div>
+        <div class="pot-sum"><b>${eur(pot.amount - pot.lost)}</b><span class="tiny muted"> van ${eur(pot.amount)}</span></div></div>
+        ${coins(pot)}<p class="small ${cw?.state === "safe" ? "accent" : "muted"}">${line}${pot.lost ? ` ${eur(pot.lost)} staat al vast.` : ""}</p></section>`;
+    }
+  }
+  if (late) {
+    const days = 7 - todayIdx();
+    const stake = p.potOn ? `Haal je ${open === 1 ? "hem" : "ze"} niet, dan gaat ${eur(L.potCoin(p.potAmount))} uit je pot vast naar je spaarrekening.`
+      : st.weeks ? `Je reeks van ${st.weeks} ${st.weeks === 1 ? "week" : "weken"} staat op het spel.` : "Haal je weekdoel en begin een nieuwe reeks.";
+    h += `<section class="card nudge risk"><p><b>Nog ${open} ${open === 1 ? "training" : "trainingen"} open</b> en nog ${days === 1 ? "alleen vandaag" : `${days} dagen`}. ${stake}</p>
+      ${p.ifThen ? `<p class="small ifthen">“${esc(p.ifThen)}”</p>` : ""}
+      ${dr.short ? "" : `<button class="btn primary sm" data-a="short" style="align-self:flex-start">Korte versie · ± ${L.estimatedMinutes({ exercises: L.shortList(L.findDayNow(data, dr.dayId).exercises) })} min</button>`}</section>`;
+  }
+  return h;
+}
+
 function renderTraining() {
   const dr = currentDraft();
   const day = L.findDayNow(data, dr.dayId);
@@ -197,22 +276,26 @@ function renderTraining() {
     ? plan.slots.map((x) => ({ id: x.dayId, label: `${L.dayShort(x.date)} · ${L.findDay(data, x.dayId)?.name || ""}` }))
     : data.program.days.map((x) => ({ id: x.id, label: x.name }));
   const groups = L.supersetLabels(day.exercises);
-  const open = ui.openEx ?? day.exercises.find((e) => dr.items[e.id]?.some((s) => !s.done))?.id;
-  const all = Object.values(dr.items).flat();
+  // Short version: only the first (heavy) exercises, so "no time" stops being a reason to skip.
+  const shown = dr.short ? L.shortList(day.exercises) : day.exercises;
+  const open = ui.openEx ?? shown.find((e) => dr.items[e.id]?.some((s) => !s.done))?.id;
+  const all = shown.flatMap((e) => dr.items[e.id] || []);
   const doneSets = all.filter((s) => s.done).length;
 
   // Goal gradient: the dots show how close this week's goal is (Kivetz, Urminsky & Zheng 2006).
   let h = header(esc(day.name)) + `
     <div class="row small"><span class="muted grow">${w > 12 ? "Cyclus afgerond" : `Week ${w} van 12`} · deze week</span><span class="weekdots">${Array.from({ length: target }, (_, i) => `<i class="${i < thisWeek ? "on" : ""}"></i>`).join("")}</span><span>${Math.min(thisWeek, target)}/${target}</span></div>
+    ${weekCard(dr)}
     ${weighCard()}
     ${readinessCard()}
     ${toggles.length > 1 ? `<div class="seg" role="tablist" aria-label="Kies je training">${toggles.map((t) => `<button class="${t.id === dr.dayId ? "on" : ""}" data-a="day" data-id="${t.id}">${esc(t.label)}</button>`).join("")}</div>` : ""}
-    <p class="small muted">${plan ? "Volgens je weekplanning · " : ""}± ${L.estimatedMinutes(day)} min, inclusief rust en warming-up${L.actualMinutes(data, day.id) ? ` · meestal ${L.actualMinutes(data, day.id)} min echt` : ""}.</p>
+    <p class="small muted">${dr.short ? `<b class="accent">Korte versie</b> · ${shown.length} van ${day.exercises.length} oefeningen · ` : plan ? "Volgens je weekplanning · " : ""}± ${L.estimatedMinutes({ ...day, exercises: shown })} min, inclusief rust en warming-up${!dr.short && L.actualMinutes(data, day.id) ? ` · meestal ${L.actualMinutes(data, day.id)} min echt` : ""}.
+      ${day.exercises.length > L.SHORT_COUNT ? `<button class="link" data-a="${dr.short ? "shortOff" : "short"}">${dr.short ? "Volledige training" : "Weinig tijd? Korte versie"}</button>` : ""}</p>
     ${P().rir && L.rirCheckWeek(data) ? `<section class="card nudge"><p class="small"><b>RIR-check deze week.</b> Ga op de laatste set van één isolatie-oefening tot echt falen en tel hoeveel reps je meer haalde dan je dacht. Zat je er 2 of meer naast, stel je RIR dan bij [51].</p></section>` : ""}`;
 
   if (!day.exercises.length) h += `<div class="empty">${esc(day.name)} heeft nog geen oefeningen. Voeg ze toe in Schema.</div>`;
 
-  day.exercises.forEach((slot, idx) => {
+  shown.forEach((slot, idx) => {
     const e = (dr.swaps[slot.id] && L.exercise(data, dr.swaps[slot.id])) || slot;
     const sets = dr.items[slot.id] || [];
     const done = sets.filter((s) => s.done).length;
@@ -319,7 +402,7 @@ function finishTraining() {
     return sets.length ? { exId: dr.swaps[slot.id] || slot.id, sets } : null;
   }).filter(Boolean);
   const minutes = dr.startedAt ? Math.round((Date.now() - dr.startedAt) / 60000) : null;
-  const session = { id: "s" + Date.now(), date: dr.date, dayId: day.id, week: L.weekOf(data, dr.date), items, createdAt: new Date().toISOString(), ...(minutes > 0 && minutes < 300 ? { minutes } : {}) };
+  const session = { id: "s" + Date.now(), date: dr.date, dayId: day.id, week: L.weekOf(data, dr.date), items, createdAt: new Date().toISOString(), ...(minutes > 0 && minutes < 300 ? { minutes } : {}), ...(dr.short ? { short: true } : {}) };
   const prev = data.sessions.filter((s) => s.dayId === day.id && s.date < dr.date).sort((a, b) => b.date.localeCompare(a.date))[0];
   const records = items.map((it) => {
     const e = L.exercise(data, it.exId);
@@ -334,17 +417,29 @@ function finishTraining() {
     return s ? `${e.name} ${L.fmt(s.kg)} kg × ${s.reps}` : null;
   }).filter(Boolean);
   const vol = L.volume(session);
-  const delta = prev ? Math.round((vol / L.volume(prev) - 1) * 100) : null;
+  const delta = prev && L.volume(prev) > 0 ? Math.round((vol / L.volume(prev) - 1) * 100) : null;
   ui.restStart = 0;
   ui.openEx = null;
   update((d) => ({ ...d, sessions: [...d.sessions, session], draft: null }));
-  const n = L.inCycle(data).length;
+  const n = L.inCycle(data).length, total = L.cycleSessions(data);
+  // What this training was worth this week: the pot coin it secured, or what is still needed.
+  const wkDone = L.doneInWeek(data, dr.date), wkTarget = L.targetForWeek(data, L.mondayOf(dr.date));
+  let weekLine = "";
+  if (P().potOn) {
+    const pot = L.potFor(data, L.potBlockOf(L.weekOf(data, dr.date)), P().potAmount, P().potSince);
+    const cw = pot.weeks.find((w) => w.monday === L.mondayOf(dr.date));
+    if (wkDone === wkTarget) weekLine = `<div class="potwin"><span class="coin">${eur(pot.coin)}</span><p><b>${eur(pot.coin)} veilig in je pot.</b> Je week staat${cw?.comeback ? `, en je comeback levert ${eur(pot.coin / 2)} terug op` : ""}. Nu ${eur(pot.amount - pot.lost)} van ${eur(pot.amount)}.</p></div>`;
+    else if (wkDone < wkTarget) weekLine = `<p class="small">Nog ${wkTarget - wkDone} deze week voor je ${eur(pot.coin)}.</p>`;
+  } else if (wkDone === wkTarget) weekLine = `<p class="small accent"><b>Week op schema.</b> Reeks: ${L.streak(data).weeks} ${L.streak(data).weeks === 1 ? "week" : "weken"}.</p>`;
   openSheet(() => `
     <h2>Lekker gewerkt!</h2>
-    <p>${esc(day.name)} staat erin. Training ${n} van ${L.cycleSessions(data)} deze cyclus.</p>
+    <p>${esc(day.name)}${session.short ? " (korte versie)" : ""} staat erin.</p>
+    ${weekLine}
+    <div class="cyclebar" role="img" aria-label="Training ${n} van ${total}"><i style="width:${Math.min(100, (n / total) * 100)}%"></i></div>
+    <p class="tiny muted">Training ${n} van ${total} deze cyclus${total > n ? ` · nog ${total - n}` : ""}</p>
     ${records.length ? `<p><span class="pill record">Records</span> ${records.map(esc).join(", ")}</p>` : ""}
     ${repRecords.length ? `<p><span class="pill record">Meeste reps ooit</span> ${repRecords.map(esc).join(", ")}</p>` : ""}
-    <p class="small muted">Volume ${Math.round(vol).toLocaleString("nl-NL")} kg${delta != null ? ` · ${delta >= 0 ? "+" : ""}${delta}% t.o.v. vorige keer` : ""}${session.minutes ? ` · ${session.minutes} min (gepland ± ${L.estimatedMinutes(day)})` : ""}</p>
+    <p class="small muted">Volume ${Math.round(vol).toLocaleString("nl-NL")} kg${delta != null ? ` · ${delta >= 0 ? "+" : ""}${delta}% t.o.v. vorige keer` : ""}${session.minutes ? ` · ${session.minutes} min (gepland ± ${L.estimatedMinutes(dr.short ? { exercises: L.shortList(day.exercises) } : day)})` : ""}</p>
     ${P().feedback ? `<h3>Hoe ging het?</h3>
     <div class="stars">${[1, 2, 3, 4, 5].map((r) => `<button data-a="rate" data-n="${r}" class="${ui.rating === r ? "on" : ""}">${r}</button>`).join("")}</div>
     <textarea class="text" id="rateText" placeholder="Optioneel: wat viel op? (zwaar, pijntje, machine bezet …)"></textarea>
@@ -973,6 +1068,19 @@ function renderSettings() {
     <div class="field"><span>Start cyclus</span><button data-a="startDate" data-by="-7" aria-label="Week eerder">−</button><b>${L.niceDate(data.program.startDate)}</b><button data-a="startDate" data-by="7" aria-label="Week later">+</button></div>
     <button class="link" data-a="newCycle" style="align-self:flex-start">Nieuwe cyclus starten vanaf deze week</button></section>`;
 
+  const coin = L.potCoin(p.potAmount), hhmm = `${String(Math.floor(p.notifyTime / 60)).padStart(2, "0")}:${String(p.notifyTime % 60).padStart(2, "0")}`;
+  h += `<span class="label muted grp">Motivatie</span><section class="card">
+    ${toggle(`Spaarpot<br><span class="tiny muted">Zet zelf geld apart per 4 weken. Elke week op schema houdt een munt vrij als speelgeld; een gemiste week zet die munt vast op je spaarrekening.</span>`, !!p.potOn, "potToggle")}
+    ${p.potOn ? `${field("Inleg per 4 weken", eur(p.potAmount), "potAmount")}<p class="tiny muted">Munt per week ${eur(coin)}. Haal je de week na een gemiste week, dan krijg je ${eur(coin / 2)} terug [57].</p>` : ""}
+    <label class="stack" style="gap:6px"><span>Je als-dan-plan</span><textarea class="text" data-in="ifThen" rows="2" placeholder="Als ik denk dat ik geen tijd heb, dan doe ik de korte versie.">${esc(p.ifThen)}</textarea>
+      <span class="tiny muted">Je ziet het in de meldingen en op Training als je week nog openstaat [56].</span></label>
+    ${A?.setReminder ? `${toggle(`Meldingen aan het eind van de week<br><span class="tiny muted">Alleen als er nog een training openstaat: een waarschuwing en een laatste kans.</span>`, !!p.notify, "notifyToggle")}
+      ${p.notify ? `<span>Waarschuwing</span><div class="chips wrap">${dayNames.slice(0, 6).map((d, i) => `<button class="chip ${p.notifyWarn === i ? "on" : ""}" data-a="notifyDay" data-k="notifyWarn" data-n="${i}">${d}</button>`).join("")}</div>
+      <span>Laatste kans</span><div class="chips wrap">${dayNames.map((d, i) => i ? `<button class="chip ${p.notifyLast === i ? "on" : ""}" data-a="notifyDay" data-k="notifyLast" data-n="${i}">${d}</button>` : "").join("")}</div>
+      ${field("Tijd", hhmm, "notifyTime")}
+      <button class="link" data-a="notifyTest" style="align-self:flex-start">Stuur een testmelding</button>` : ""}`
+    : `<p class="tiny muted">${A ? "Update de Fitman-app voor meldingen aan het eind van de week." : "Meldingen aan het eind van de week werken in de Android-app."}</p>`}</section>`;
+
   h += `<span class="label muted grp">Lichaam</span><section class="card"><span>Omtrek bijhouden</span>
     <div class="chips wrap">${Object.entries(MEASURES).map(([k, l]) => `<button class="chip ${p.measures.includes(k) ? "on" : ""}" data-a="measure" data-k="${k}" aria-pressed="${p.measures.includes(k)}">${l}</button>`).join("")}</div></section>`;
 
@@ -1453,6 +1561,28 @@ const actions = {
   planClear: (t) => confirmSheet("Planning wissen?", "Je gaat terug naar je normale schema voor die week.", "Wissen",
     () => update((d) => ({ ...d, weekPlans: (d.weekPlans || []).filter((x) => x.monday !== t.dataset.m), draft: null }))),
   toggleSrc: () => { ui.srcOpen = !ui.srcOpen; render(); },
+  short: () => { ui.openEx = null; ui.tab = "training"; data.draft = { ...currentDraft(), short: true }; save(); render(); window.scrollTo(0, 0); },
+  shortOff: () => { ui.openEx = null; data.draft = { ...currentDraft(), short: false }; save(); render(); },
+  // The pot counts from this week on, so earlier weeks never cost money.
+  potToggle: () => update((d) => ({ ...d, profile: { ...d.profile, potOn: !d.profile.potOn, potSince: d.profile.potOn ? d.profile.potSince : L.mondayOf(L.today()) } })),
+  potAmount: (t) => update((d) => ({ ...d, profile: { ...d.profile, potAmount: Math.min(2000, Math.max(20, d.profile.potAmount + 20 * +t.dataset.by)) } })),
+  potSettle: (t) => { update((d) => ({ ...d, profile: { ...d.profile, potSettled: [...(d.profile.potSettled || []), t.dataset.k] } })); toast("Genoteerd"); },
+  notifyToggle: () => {
+    const on = !P().notify;
+    update((d) => ({ ...d, profile: { ...d.profile, notify: on } }));
+    if (on && A?.notifyStatus?.() !== "ok") A?.askNotifications?.();
+  },
+  notifyDay: (t) => {
+    const k = t.dataset.k, n = +t.dataset.n;
+    update((d) => {
+      const pr = { ...d.profile, [k]: n };
+      // The warning always comes before the last chance.
+      if (pr.notifyWarn >= pr.notifyLast) { if (k === "notifyWarn") pr.notifyLast = Math.min(6, n + 1); else pr.notifyWarn = Math.max(0, n - 1); }
+      return { ...d, profile: pr };
+    });
+  },
+  notifyTime: (t) => update((d) => ({ ...d, profile: { ...d.profile, notifyTime: (d.profile.notifyTime + 30 * +t.dataset.by + 1440) % 1440 } })),
+  notifyTest: () => { try { A?.testReminder?.(); } catch (e) { /* older app */ } },
   close: () => closeSheet(),
   confirmOk: () => { const f = ui.confirmOk; ui.confirmOk = null; ui.sheet = null; renderSheet(); f?.(); },
 };
@@ -1470,6 +1600,7 @@ document.addEventListener("change", (ev) => {
   else if (k === "reps") { editSet(t.dataset.id, +t.dataset.i, (s) => ({ ...s, reps: t.value.replace(/\D/g, "") })); }
   else if (k === "cue") editProgram((p) => L.updateExercise(p, ui.schemaDay, t.dataset.id, (e) => ({ ...e, cue: t.value.trim() })));
   else if (k === "progEx") { ui.progressEx = t.value; render(); }
+  else if (k === "ifThen") update((d) => ({ ...d, profile: { ...d.profile, ifThen: t.value.trim().slice(0, 160) } }));
 });
 document.addEventListener("input", (ev) => {
   if (ev.target.dataset.in === "pickQ") { ui.pick.q = ev.target.value; renderSheet(); }
@@ -1514,6 +1645,15 @@ window.fitmanBack = () => {
   return false;
 };
 
+/** "Korte versie" from an Android reminder opens today's training in its short form. */
+window.fitmanShort = () => { if (!data) return; if (ui.sheet) closeSheet(); actions.short(); };
+/** Answer of the Android notification permission prompt. */
+window.onFitmanNotify = (ok) => {
+  if (ok) { toast("Meldingen staan aan"); syncReminder(); return; }
+  if (data) update((d) => ({ ...d, profile: { ...d.profile, notify: false } }));
+  toast("Zonder toestemming kan Fitman geen meldingen tonen");
+};
+
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
-if (data) refreshHealth();
+if (data) { refreshHealth(); syncReminder(); }
 render();

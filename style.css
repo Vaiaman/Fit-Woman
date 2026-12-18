@@ -322,3 +322,27 @@ nav.tabs button.on svg { background: var(--primary); color: #fff; }
 .trend.up b { color: var(--done); }
 .trend.down b { color: var(--warn); }
 .small.warn { color: var(--warn); }
+
+/* 2.7 savings pot: one coin per week of the block. Lost coins turn grey with a lock (visible loss). */
+.pot { gap: 10px; }
+.pot-sum b { font-size: 24px; }
+.coins { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: center; }
+.coin-w { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.coin { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: 14px;
+  background: var(--done); color: var(--bg); border: 3px solid color-mix(in srgb, var(--done) 70%, #000); }
+.coin svg { width: 20px; height: 20px; }
+.coin-w.todo .coin { background: transparent; color: var(--muted); border: 2px dashed var(--line); }
+.coin-w.risk .coin { background: transparent; color: var(--record); border: 3px solid var(--record); animation: coinpulse 1.8s ease-in-out infinite; }
+.coin-w.risk .tiny:last-child { color: var(--record); }
+.coin-w.lost .coin { background: var(--line); color: var(--muted); border-color: var(--line); }
+.coin-w.lost .tiny:last-child { color: var(--warn); }
+@keyframes coinpulse { 50% { transform: scale(1.06); } }
+@media (prefers-reduced-motion: reduce) { .coin-w.risk .coin { animation: none; } }
+.nudge.risk { border-color: var(--record); flex-direction: column; align-items: stretch; }
+.ifthen { font-style: italic; color: var(--accent); }
+.potwin { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 14px; background: var(--done-soft); }
+.potwin .coin { flex: none; animation: coinpop .6s ease-out; }
+@keyframes coinpop { 0% { transform: scale(.3) rotate(-90deg); opacity: 0; } 70% { transform: scale(1.15); } 100% { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .potwin .coin { animation: none; } }
+.cyclebar { height: 10px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.cyclebar i { display: block; height: 100%; background: var(--done); border-radius: 6px; }
