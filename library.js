@@ -137,5 +137,9 @@ export const SOURCES = [
   "Halperin et al. (2022). Accuracy in predicting repetitions to task failure in resistance exercise: a scoping review and exploratory meta-analysis. Sports Medicine.",
   "Lusk, Hale & Russell (2010). Grip width and forearm orientation effects on muscle activity during the lat pull-down. Journal of Strength and Conditioning Research.",
   "Gullett, Tillman, Gutierrez & Chow (2009). A biomechanical comparison of back and front squats in healthy trained individuals. Journal of Strength and Conditioning Research.",
-  "Fenwick, Brown & McGill (2009). Comparison of different rowing exercises: trunk muscle activation and lumbar spine motion, load, and stiffness. Journal of Strength and Conditioning Research."
+  "Fenwick, Brown & McGill (2009). Comparison of different rowing exercises: trunk muscle activation and lumbar spine motion, load, and stiffness. Journal of Strength and Conditioning Research.",
+  "Kahneman & Tversky (1979). Prospect theory: an analysis of decision under risk. Econometrica.",
+  "Gollwitzer & Sheeran (2006). Implementation intentions and goal achievement: a meta-analysis of effects and processes. Advances in Experimental Social Psychology.",
+  "Milkman et al. (2021). Megastudies improve the impact of applied behavioural science. Nature.",
+  "Thaler (1999). Mental accounting matters. Journal of Behavioral Decision Making.",
 ];

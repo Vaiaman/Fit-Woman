@@ -850,3 +850,57 @@ export function planWeek(d, monday, dates) {
   if (tight) notes.unshift("Twee beendagen liggen dichter dan 48 uur bij elkaar; met deze dagen kan het niet anders. Houd op de tweede dag 2–3 reps over en sla zo nodig de laatste set over.");
   return { monday, slots, extraDays, notes };
 }
+
+// ---------- savings pot and week-end reminders ----------
+// The user sets real money aside per block of 4 cycle weeks (3 blocks per cycle). Every week on
+// schedule keeps one coin (amount / 4) as free spending money; a missed week locks that coin into
+// savings. A loss weighs about twice as much as an equal gain (Kahneman & Tversky 1979 [55]), and
+// money in a "fun" account feels different from money in savings (mental accounting, Thaler 1999 [58]).
+// The pot and its coins are a mirror only: the user moves the money himself.
+export const POT_WEEKS = 4;
+export const potCoin = (amount) => Math.round((amount || 0) / POT_WEEKS);
+/** The block (1-3) a cycle week belongs to. */
+export const potBlockOf = (week) => Math.min(Math.ceil(Math.min(week, CYCLE_WEEKS) / POT_WEEKS), CYCLE_WEEKS / POT_WEEKS);
+
+/**
+ * Week by week state of one block: safe (goal reached), risk (this week, still open), lost (missed),
+ * todo (still to come). A week on schedule right after a missed one wins half a coin back, because a
+ * reward for returning after a miss was among the best working nudges for gym visits (Milkman et al. 2021 [57]).
+ * Weeks before the pot was switched on count as safe.
+ */
+export function potFor(d, block, amount, since) {
+  const coin = potCoin(amount), stats = weekStats(d), cur = currentWeek(d);
+  const weeks = [];
+  let prevLost = false;
+  for (let w = (block - 1) * POT_WEEKS + 1; w <= block * POT_WEEKS; w++) {
+    const monday = addDays(d.program.startDate, (w - 1) * 7);
+    const s = stats[w - 1];
+    let state;
+    if (since && addDays(monday, 7) <= since) state = "safe";
+    else if (w > cur) state = "todo";
+    else if (s.sessions >= s.target) state = "safe";
+    else if (w === cur) state = "risk";
+    else state = "lost";
+    const comeback = state === "safe" && prevLost;
+    weeks.push({ week: w, monday, state, comeback, sessions: s.sessions, target: s.target });
+    prevLost = state === "lost";
+  }
+  const lost = weeks.filter((x) => x.state === "lost").length * coin;
+  const back = Math.min(lost, weeks.filter((x) => x.comeback).length * Math.round(coin / 2));
+  const safe = weeks.filter((x) => x.state === "safe").length * coin + back;
+  return { block, coin, amount: coin * POT_WEEKS, weeks, lost: lost - back, back, safe, done: cur > block * POT_WEEKS };
+}
+
+/** The first few exercises (heavy compounds come first in a schema), keeping a superset chain whole. */
+export const SHORT_COUNT = 3;
+export function shortList(exercises) {
+  let n = Math.min(SHORT_COUNT, exercises.length);
+  while (n < exercises.length && exercises[n - 1].supersetWithNext) n++;
+  return exercises.slice(0, n);
+}
+
+/** Trainings done in the calendar week of `date`. */
+export const doneInWeek = (d, date = today()) => {
+  const mon = mondayOf(date);
+  return d.sessions.filter((s) => s.date >= mon && s.date < addDays(mon, 7)).length;
+};
